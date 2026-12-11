@@ -4,8 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Lyrics Sync Studio</title>
-    <link rel="stylesheet" href="/static/style.css?v=5">
-    <script src="/static/script.js?v=5" defer></script>
+    <link rel="stylesheet" href="/static/style.css?v=9">
+    <script src="/static/script.js?v=9" defer></script>
 </head>
 <body>
     <header class="header">
@@ -25,6 +25,11 @@
             <div class="video-info"><span id="video-name">선택된 영상 없음</span><span id="video-duration">--:--</span></div>
         </section>
         <div class="settings">
+            <nav class="editor-tabs" aria-label="편집 메뉴">
+                <button type="button" id="tab-input" aria-pressed="true">영상 · 가사 입력</button>
+                <button type="button" id="tab-style" aria-pressed="false" disabled>가사 연출 편집</button>
+            </nav>
+            <div id="input-pane" class="input-pane">
             <section class="panel" aria-labelledby="file-title">
                 <div class="panel-heading"><h2 id="file-title">원본 영상</h2></div>
                 <div id="file-drop" class="drop-target file-drop">
@@ -37,8 +42,8 @@
             <section class="panel lyrics-panel" aria-labelledby="lyrics-title">
                 <div class="panel-heading"><h2 id="lyrics-title">가사 원문</h2><span id="lyrics-count" class="muted">0줄 · 0글자</span></div>
                 <label for="lyrics" class="field-label">실제 영상에서 부르는 가사</label>
-                <textarea id="lyrics" rows="4" spellcheck="false" placeholder="영상에 맞는 가사를 입력하세요.&#10;줄바꿈은 그대로 유지됩니다."></textarea>
-                <p class="hint">영상에서 실제로 부르는 가사를 입력하세요. 줄바꿈은 자막 전환 기준입니다.</p>
+                <textarea id="lyrics" rows="4" spellcheck="false" placeholder="영상에 맞는 가사를 입력하세요.&#10;입력 줄마다 첫 글자가 자동 강조됩니다."></textarea>
+                <p class="hint">영상에서 실제로 부르는 가사를 입력하세요. 입력 줄마다 첫 글자를 강조하고, 긴 가사는 읽기 좋은 구간으로 자동 분할합니다.</p>
             </section>
             <section class="panel" aria-labelledby="sync-title">
                 <div class="panel-heading"><h2 id="sync-title">자동 싱크</h2><span id="sync-count" class="muted"></span></div>
@@ -47,11 +52,61 @@
                 <p id="sync-status" class="status" role="status" aria-live="polite"></p>
                 <div class="sync-controls">
                     <label><input id="sync-visible" type="checkbox" checked> 가사 표시</label>
-                    <label><input id="sync-fade" type="checkbox" checked> 페이드 (120ms)</label>
+                    <span class="muted">첫 글자 강조 · 구간 자동 분할</span>
                     <span id="sync-clock" class="muted">0.000초</span>
                 </div>
                 <p class="hint" id="warning-label" hidden>확인할 문자 (클릭하면 해당 구간으로 이동)</p>
                 <div id="sync-warnings" class="sync-warnings"></div>
+            </section>
+            </div>
+            <section id="style-pane" class="panel style-pane" hidden>
+                <div class="panel-heading"><h2>가사 연출 편집</h2><span class="muted">싱크 유지 · 즉시 적용</span></div>
+                <div class="style-scroll">
+                    <div class="edit-block auto-style-block">
+                        <h3>자동 연출</h3>
+                        <button id="apply-auto-style" type="button" title="수동 줄바꿈과 강조 초기화 · 싱크 유지">자동 연출 다시 적용</button>
+                    </div>
+                    <div class="edit-block">
+                        <h3>1. 줄바꿈 및 강조</h3>
+                        <div class="edit-actions">
+                            <button id="tool-select" type="button">선택 / 이동</button>
+                            <button id="break-line" type="button" title="선택 글자 앞에서 줄바꿈">줄바꿈</button>
+                            <button id="break-page" type="button" title="선택 글자 앞에서 자막 전환">자막 전환</button>
+                            <button id="break-none" type="button">분리 해제</button>
+                        </div>
+                        <div class="edit-fields">
+                            <label>강조 색상 <input id="char-color" type="color" value="#e6b422"></label>
+                            <label>강조 크기 (%) <input id="char-size" type="number" min="50" max="250" step="5" value="110"></label>
+                        </div>
+                        <div class="edit-actions">
+                            <button id="apply-emphasis" type="button" title="클릭한 글자 강조 · Shift+클릭으로 범위 적용">강조</button>
+                            <button id="clear-emphasis" type="button">강조 해제</button>
+                        </div>
+                        <div id="char-picker" class="char-picker" aria-label="가사 문자 선택"></div>
+                        <p id="selection-status" class="hint" aria-live="polite"></p>
+                    </div>
+                    <div class="edit-block">
+                        <h3>2. 기본 자막 스타일</h3>
+                        <div class="edit-fields">
+                            <label>글꼴 (검색 또는 직접 입력) <input id="base-font" list="font-list" value="Malgun Gothic" autocomplete="off"><datalist id="font-list"></datalist></label>
+                            <div class="font-tools"><span id="font-status" class="hint" role="status"></span><button id="refresh-fonts" type="button">설치 글꼴 새로 조회</button></div>
+                            <label>글자 크기 (% 영상 너비) <input id="base-size" type="number" min="1" max="15" step="0.1" value="5.2"></label>
+                            <label>글자 색상 <input id="base-color" type="color" value="#ffffff"></label>
+                            <label>외곽선 색상 <input id="outline-color" type="color" value="#000000"></label>
+                            <label>외곽선 두께 (1080px 기준) <input id="outline-width" type="number" min="0" max="15" step="1" value="3"></label>
+                            <label>하단 여백 (%) <input id="base-bottom" type="number" min="0" max="90" value="23"></label>
+                        </div>
+                    </div>
+                    <div class="edit-block">
+                        <h3>3. 등장 애니메이션</h3>
+                        <div class="edit-fields">
+                            <label>효과 <select id="effect-kind"><option value="fade">페이드</option><option value="none">없음</option><option value="pop">팝업</option><option value="slide-up">위로 슬라이드</option><option value="slide-left">왼쪽에서 슬라이드</option><option value="bounce">바운스</option><option value="rotate">회전</option><option value="blur">블러 해제</option><option value="zoom-out">축소 등장</option><option value="reveal">마스크 리빌</option></select></label>
+                            <label>지속시간 (ms) <input id="effect-duration" type="number" min="0" max="2000" step="20" value="120"></label>
+                            <label>강도 (%) <input id="effect-strength" type="number" min="0" max="200" step="10" value="100"></label>
+                        </div>
+                    </div>
+                </div>
+                <div class="edit-footer"><button id="reset-style" type="button" title="공통 스타일과 수동 연출 설정을 초기화합니다.">기본 자동 연출로 복원</button><span class="muted"><span id="storage-status" role="status">설정 자동 저장</span></span></div>
             </section>
         </div>
     </main>

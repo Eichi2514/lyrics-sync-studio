@@ -54,3 +54,54 @@ def analyze(request: Request, video: UploadFile = File(...), lyrics: str = Form(
     finally:
         video.file.close()
         analysis_lock.release()
+
+
+@app.get("/api/fonts")
+def installed_fonts():
+    """Read font family names visible to the local Windows user, not font files."""
+    import os
+    if os.name != "nt":
+        raise HTTPException(501, "Windows에서 설치 글꼴 조회를 지원합니다.")
+    import ctypes
+    from ctypes import wintypes
+
+    class LOGFONTW(ctypes.Structure):
+        _fields_ = [(name, wintypes.LONG) for name in (
+            "lfHeight", "lfWidth", "lfEscapement", "lfOrientation", "lfWeight"
+        )] + [(name, wintypes.BYTE) for name in (
+            "lfItalic", "lfUnderline", "lfStrikeOut", "lfCharSet", "lfOutPrecision",
+            "lfClipPrecision", "lfQuality", "lfPitchAndFamily"
+        )] + [("lfFaceName", wintypes.WCHAR * 32)]
+
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
+    callback_type = ctypes.WINFUNCTYPE(ctypes.c_int, ctypes.POINTER(LOGFONTW),
+                                      ctypes.c_void_p, wintypes.DWORD, wintypes.LPARAM)
+    user32.GetDC.argtypes = [wintypes.HWND]
+    user32.GetDC.restype = wintypes.HDC
+    user32.ReleaseDC.argtypes = [wintypes.HWND, wintypes.HDC]
+    user32.ReleaseDC.restype = ctypes.c_int
+    gdi32.EnumFontFamiliesExW.argtypes = [wintypes.HDC, ctypes.POINTER(LOGFONTW),
+                                         callback_type, wintypes.LPARAM, wintypes.DWORD]
+    gdi32.EnumFontFamiliesExW.restype = ctypes.c_int
+    names = set()
+
+    @callback_type
+    def collect(font, _metric, _type, _param):
+        name = font.contents.lfFaceName.strip()
+        if name and not name.startswith("@"):
+            names.add(name)
+        return 1
+
+    query = LOGFONTW()
+    query.lfCharSet = 1  # DEFAULT_CHARSET: enumerate all character sets.
+    dc = user32.GetDC(None)
+    if not dc:
+        raise HTTPException(500, "글꼴 목록을 조회할 수 없습니다.")
+    try:
+        gdi32.EnumFontFamiliesExW(dc, ctypes.byref(query), collect, 0, 0)
+    finally:
+        user32.ReleaseDC(None, dc)
+    if not names:
+        raise HTTPException(500, "설치 글꼴 목록이 비어 있습니다.")
+    return {"fonts": sorted(names, key=str.casefold)}
