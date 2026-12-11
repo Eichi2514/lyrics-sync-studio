@@ -1,4 +1,4 @@
-"""Experimental known-lyrics alignment for clips <=30 seconds; no audio upload."""
+"""Experimental known-lyrics alignment for clips <=60 seconds; no audio upload."""
 import json
 import subprocess
 import time
@@ -85,6 +85,26 @@ def ctc_align(logp, target, blank=0):
     return spans
 
 
+def chunked_emissions(audio, infer):
+    hop, core, overlap = 320, 24 * 50, 2 * 50
+    total = (len(audio) + hop - 1) // hop
+    parts = []
+    for start in range(0, total, core):
+        end = min(total, start + core)
+        left = max(0, start - overlap)
+        right = min(total, end + overlap)
+        emission = infer(audio[left * hop:right * hop])
+        a = start - left
+        b = end - left
+        if end < total and len(emission) < b:
+            raise ValueError('음원 분할 분석의 프레임 수가 맞지 않습니다.')
+        part = emission[a:b]
+        if not len(part):
+            raise ValueError('빈 음원 분석 구간입니다.')
+        parts.append(part)
+    return np.concatenate(parts, axis=0)
+
+
 def align_video(video: Path, lyrics: str):
     """Run the validated music alignment pipeline for an uploaded local clip."""
     import torch
@@ -97,11 +117,11 @@ def align_video(video: Path, lyrics: str):
     if not torch.cuda.is_available():
         raise RuntimeError('CUDA unavailable: check the GPU PyTorch installation.')
     print('1. Audio extraction (local FFmpeg)', flush=True)
-    raw = subprocess.run(['ffmpeg', '-hide_banner', '-loglevel', 'error', '-i', str(video), '-map', '0:a:0', '-vn', '-t', '31', '-ac', '1', '-ar', '16000', '-f', 'f32le', 'pipe:1'], check=True, stdout=subprocess.PIPE).stdout
+    raw = subprocess.run(['ffmpeg', '-hide_banner', '-loglevel', 'error', '-i', str(video), '-map', '0:a:0', '-vn', '-t', '61', '-ac', '1', '-ar', '16000', '-f', 'f32le', 'pipe:1'], check=True, stdout=subprocess.PIPE).stdout
     audio = np.frombuffer(raw, dtype='<f4').copy()
     duration = len(audio) / 16000
-    if not 0 < duration <= 30:
-        raise ValueError(f'현재 테스트는 30초 이하 영상만 지원합니다. (음원: {duration:.2f}초)')
+    if not 0 < duration <= 60.05:
+        raise ValueError(f'60초 이하 영상만 지원합니다. (음원: {duration:.2f}초)')
     print(f'2. Load music model ({duration:.2f}s)', flush=True)
     CACHE.mkdir(parents=True, exist_ok=True)
     opts = {'cache_dir': str(CACHE), 'revision': REVISION}
@@ -112,11 +132,19 @@ def align_video(video: Path, lyrics: str):
     extractor = AutoFeatureExtractor.from_pretrained(MODEL_ID, **opts)
     model = Wav2Vec2BertForCTC.from_pretrained(MODEL_ID, use_safetensors=True, **opts).eval().to('cuda')
     print(f'3. Music inference on {torch.cuda.get_device_name(0)}', flush=True)
-    inputs = extractor(audio, sampling_rate=16000, return_tensors='pt')
-    with torch.inference_mode():
-        logits = model(**{k: v.to('cuda') for k, v in inputs.items()}).logits[0]
-        logp = logits.float().log_softmax(dim=-1).cpu().numpy()
-    del model, logits
+    def infer(samples):
+        inputs = extractor(samples, sampling_rate=16000, return_tensors='pt')
+        with torch.inference_mode():
+            logits = model(**{k: v.to('cuda') for k, v in inputs.items()}).logits[0]
+            return logits.float().log_softmax(dim=-1).cpu().numpy()
+
+    if duration <= 30:
+        logp = infer(audio)
+    else:
+        # Preserve the validated short-clip path. For longer clips, overlap
+        # acoustic windows and retain the center of each before global CTC.
+        logp = chunked_emissions(audio, infer)
+    del model
     torch.cuda.empty_cache()
     print(f'4. CTC forced alignment: {len(logp)} frames / {len(target)} tokens', flush=True)
     spans = ctc_align(logp, target, blank=vocab['<blank>'])

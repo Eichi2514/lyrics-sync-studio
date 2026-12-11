@@ -58,10 +58,10 @@ function loadVideo(file) {
         setStatus("MP4 파일을 선택해 주세요.", true);
         return;
     }
-    if (selectedFile && selectedFile !== file) clearSync("영상이 변경됐습니다. 다시 분석해 주세요.");
+    if (selectedFile && selectedFile !== file) clearSync();
     releaseVideo();
     selectedFile = file;
-    syncFileInput();
+    fileInput.value = "";
     objectUrl = URL.createObjectURL(file);
     videoName.textContent = file.name;
     setStatus("영상 정보를 불러오는 중입니다.");
@@ -70,7 +70,7 @@ function loadVideo(file) {
     updateAnalyzeButton();
 }
 
-fileInput.addEventListener("change", () => loadVideo(fileInput.files[0]));
+fileInput.addEventListener("change", () => addVideos(Array.from(fileInput.files)));
 
 const dropTargets = [document.getElementById("file-drop"), document.getElementById("preview-drop")];
 const dragDepth = new Map(dropTargets.map(target => [target, 0]));
@@ -108,11 +108,7 @@ for (const target of dropTargets) {
         event.stopPropagation();
         resetDragTargets();
         const files = event.dataTransfer.files;
-        if (files.length !== 1) {
-            setStatus("MP4 영상은 한 번에 하나만 첨부해 주세요.", true);
-            return;
-        }
-        loadVideo(files[0]);
+        addVideos(Array.from(files));
     });
 }
 
@@ -141,6 +137,7 @@ video.addEventListener("loadedmetadata", () => {
     setStatus("영상 로드 완료. 미리보기에서 재생할 수 있습니다.");
     refreshSyncStatus();
     updateAnalyzeButton();
+    if (typeof onVideoReady === "function") onVideoReady();
     renderSync();
 });
 
@@ -229,80 +226,36 @@ function refreshSyncStatus() {
 }
 
 function updateAnalyzeButton() {
-    analyzeButton.disabled = busy || !selectedFile || video.hidden || !Number.isFinite(video.duration) || !lyrics.value.trim();
+    if (typeof batchRefresh === "function") batchRefresh();
 }
-
-analyzeButton.addEventListener("click", async () => {
-    if (busy || !selectedFile || video.hidden || !lyrics.value.trim()) return;
-    if (video.duration > 30.05 || selectedFile.size > 250 * 1024 * 1024) {
-        syncStatus.classList.add("error");
-        syncStatus.textContent = "현재는 30초 이하, 250MB 이하 영상만 분석할 수 있습니다.";
-        return;
+function loadAnalysis(data) {
+    sync = parseSync(data);
+    initEditor();
+    currentLine = null;
+    overlay.replaceChildren();
+    syncCount.textContent = `${sync.timed}/${sync.total}자 · 확인 ${sync.warnings.length}자`;
+    syncWarnings.replaceChildren();
+    warningLabel.hidden = !sync.warnings.length;
+    for (const r of sync.warnings) {
+        const b = document.createElement("button"); b.type = "button";
+        b.textContent = `${r.char} · ${r.start === null ? "미정렬" : r.start.toFixed(2) + "초"}`;
+        b.dataset.seek = r.start === null ? "" : String(Math.max(0, r.start - .35));
+        b.addEventListener("click", () => { video.pause(); video.currentTime = Number(b.dataset.seek); });
+        syncWarnings.append(b);
     }
-    clearSync();
-    const version = readVersion;
-    busy = true;
-    fileInput.disabled = true;
-    lyrics.disabled = true;
-    updateAnalyzeButton();
-    progress.hidden = false;
-    analyzeButton.textContent = "분석 중…";
-    syncStatus.textContent = "로컬 GPU에서 자동 싱크 분석 중입니다.";
-    video.pause();
-    try {
-        const form = new FormData();
-        form.append("video", selectedFile);
-        form.append("lyrics", lyrics.value);
-        const response = await fetch("/api/sync", { method: "POST", body: form });
-        if (!response.ok) {
-            const body = await response.json().catch(() => ({}));
-            throw Error(typeof body.detail === "string" ? body.detail : `서버 오류 (${response.status})`);
-        }
-        const parsed = parseSync(await response.json());
-        if (version !== readVersion) return;
-        sync = parsed;
-        initEditor();
-        currentLine = null;
-        overlay.replaceChildren();
-        syncCount.textContent = `${sync.timed}/${sync.total}자 · 확인 ${sync.warnings.length}자`;
-        syncWarnings.replaceChildren();
-        warningLabel.hidden = !sync.warnings.length;
-        for (const r of sync.warnings) {
-            const b = document.createElement("button");
-            b.type = "button";
-            b.textContent = `${r.char} · ${r.start === null ? "미정렬" : r.start.toFixed(2) + "초"}`;
-            b.dataset.seek = r.start === null ? "" : String(Math.max(0, r.start - .35));
-            b.addEventListener("click", () => { video.pause(); video.currentTime = Number(b.dataset.seek); });
-            syncWarnings.append(b);
-        }
-        video.currentTime = 0;
-        refreshSyncStatus();
-        renderSync();
-    } catch (error) {
-        if (version !== readVersion) return;
-        clearSync();
-        syncStatus.classList.add("error");
-        syncStatus.textContent = `분석 실패: ${error.message}`;
-    } finally {
-        busy = false;
-        fileInput.disabled = false;
-        lyrics.disabled = false;
-        progress.hidden = true;
-        analyzeButton.textContent = "자동 싱크 분석";
-        updateAnalyzeButton();
-    }
-});
+    refreshSyncStatus(); updateBaseStyle(); renderSync();
+}
 lyrics.addEventListener("input", () => {
     if (sync) clearSync("가사가 수정됐습니다. 변경된 가사로 다시 분석해 주세요.");
+    if (typeof onLyricsChange === "function") onLyricsChange();
     updateAnalyzeButton();
 });
-updateAnalyzeButton();
 
 // Presentation data is independent of the acoustic alignment records.
 const byId = id => document.getElementById(id);
 const tabInput = byId("tab-input"), tabStyle = byId("tab-style");
 const picker = byId("char-picker");
-let editChars = [], pages = [], selection = [], anchor = null;
+let editChars = [], pages = [];
 let pickerNodes = [], pickerLayout = null;
 let layoutAutomatic = true;
 const AUTO_COLOR = "#e6b422";
@@ -311,8 +264,6 @@ const measureContext = document.createElement("canvas").getContext("2d");
 const defaults = { "base-font":"Malgun Gothic", "base-size":"5.2", "base-color":"#ffffff", "outline-color":"#000000", "outline-width":"3", "base-bottom":"23", "effect-kind":"fade", "effect-duration":"120", "effect-strength":"100", "char-color":AUTO_COLOR, "char-size":"110" };
 const styleIds = Object.keys(defaults);
 const SETTINGS_KEY = "lyrics-sync-studio:settings:v1";
-const toolNames = {"tool-select":"선택 / 이동", "break-line":"줄바꿈", "break-page":"자막 전환", "break-none":"분리 해제", "apply-emphasis":"강조", "clear-emphasis":"강조 해제"};
-let activeTool = "tool-select";
 function loadStored(key) { try { return JSON.parse(localStorage.getItem(key)); } catch { return null; } }
 function store(key, value) {
     try { localStorage.setItem(key, JSON.stringify(value)); byId("storage-status").textContent="설정 자동 저장됨"; }
@@ -320,7 +271,7 @@ function store(key, value) {
 }
 function saveSettings() {
     const fields = Object.fromEntries(styleIds.map(id => [id,byId(id).value]));
-    store(SETTINGS_KEY,{fields, visible:syncVisible.checked, tool:activeTool, volume:video.volume, muted:video.muted});
+    store(SETTINGS_KEY,{fields, visible:syncVisible.checked, volume:video.volume, muted:video.muted});
 }
 function restoreSettings() {
     const saved=loadStored(SETTINGS_KEY);
@@ -332,7 +283,6 @@ function restoreSettings() {
         if (!el.value) el.value=defaults[id];
     }
     if (typeof saved.visible==="boolean") syncVisible.checked=saved.visible;
-    if (Object.hasOwn(toolNames,saved.tool)) activeTool=saved.tool;
     if (typeof saved.volume==="number" && saved.volume>=0 && saved.volume<=1) video.volume=saved.volume;
     if (typeof saved.muted==="boolean") video.muted=saved.muted;
 }
@@ -384,7 +334,7 @@ async function loadFonts() {
 }
 byId("refresh-fonts").addEventListener("click",loadFonts);
 restoreSettings();
-loadFonts();
+if (!window.__exportRender && !new URLSearchParams(location.search).has("render")) loadFonts();
 function showTab(edit) {
     byId("input-pane").hidden = edit;
     byId("style-pane").hidden = !edit;
@@ -394,12 +344,14 @@ function showTab(edit) {
 tabInput.addEventListener("click", () => showTab(false));
 tabStyle.addEventListener("click", () => showTab(true));
 function resetEditor() {
-    editChars = []; pages = []; selection = []; anchor = null; layoutAutomatic = true;
-    picker.replaceChildren(); pickerNodes = []; pickerLayout = null; tabStyle.disabled = true; showTab(false);
+    editChars = []; pages = []; layoutAutomatic = true;
+    picker.replaceChildren(); pickerNodes = []; pickerLayout = null;
+    // Keep the selected tab while switching videos or resetting alignment.
+    tabStyle.disabled = tabStyle.getAttribute("aria-pressed") !== "true";
     updateSelection();
 }
-function initEditor() {
-    editChars = []; selection = []; anchor = null; layoutAutomatic = true;
+function prepareEditor() {
+    editChars = []; layoutAutomatic = true;
     for (const [lineIndex, line] of sync.lines.entries()) {
         let prior = line.start, first = true;
         for (const [i, char] of line.text.entries()) {
@@ -412,9 +364,12 @@ function initEditor() {
         // Joining two original subtitle groups must preserve a word separator.
         editChars.push({char:" ",space:true,lineIndex,start:prior,initialBreak:"",breakBefore:"",emphasis:null});
     }
-    tabStyle.disabled = false;
     applyAutomaticStyle();
     restoreProjectEdits();
+}
+function initEditor() {
+    prepareEditor();
+    tabStyle.disabled = false;
     buildPicker(); rebuildPages(); updateSelection();
 }
 // Only the first letter of each ORIGINAL input line is emphasized.
@@ -556,14 +511,19 @@ function buildPicker() {
             const gap = document.createElement("span"); gap.className="char-space"; pickerNodes.push(gap); continue;
         }
         const btn = document.createElement("button"); btn.type="button"; btn.className="char-chip"; btn.textContent=g.char; btn.dataset.index=i;
-        btn.title = g.start === null ? "미정렬" : `${g.start.toFixed(3)}초`;
-        btn.addEventListener("click", event => {
-            const rangeAllowed = ["tool-select","apply-emphasis","clear-emphasis"].includes(activeTool);
-            if (event.shiftKey && anchor !== null && rangeAllowed) selection = editChars.map((_, j) => j).filter(j => j >= Math.min(i,anchor) && j <= Math.max(i,anchor) && !editChars[j].space);
-            else { anchor=i; selection=[i]; }
-            applyTool(i);
-            updateSelection();
-            if (g.start !== null) { video.pause(); video.currentTime = Math.min(video.duration, g.start + .02); renderSync(); }
+        function seekToChar() {
+            if (g.start !== null && Number.isFinite(video.duration)) {
+                video.pause(); video.currentTime = Math.min(video.duration, g.start + .02); renderSync();
+            }
+        }
+        btn.addEventListener("click", () => {
+            cycleChar(i);
+            seekToChar();
+        });
+        btn.addEventListener("contextmenu", event => {
+            event.preventDefault();
+            togglePage(i);
+            seekToChar();
         });
         pickerNodes.push(btn);
     }
@@ -602,49 +562,64 @@ function updateSelection() {
     reflowPicker();
     for (const btn of picker.querySelectorAll("button")) {
         const i=Number(btn.dataset.index), g=editChars[i];
-        btn.setAttribute("aria-pressed",String(selection.includes(i)));
+        const state = g.breakBefore === "line" ? "줄바꿈" : g.emphasis ? "강조" : "기본";
+        const page = g.breakBefore === "page" ? " · 자막 전환" : "";
+        btn.title = `${state}${page} · ${g.start === null ? "미정렬" : g.start.toFixed(3)+"초"}`;
+        btn.setAttribute("aria-label", `${g.char}: ${state}${page}`);
         btn.dataset.break=g.breakBefore;
         btn.classList.toggle("emphasized",Boolean(g.emphasis));
         btn.style.color=g.emphasis?.color || "";
     }
-    byId("selection-status").textContent = `${toolNames[activeTool]}${selection.length ? " · " + selection.map(i=>editChars[i].char).join("") : ""}`;
-    for (const id of Object.keys(toolNames)) byId(id).setAttribute("aria-pressed",String(id===activeTool));
+    byId("selection-status").textContent = "클릭: 기본 → 강조 → 줄바꿈 · 우클릭: 자막 전환";
 }
-function rebuildPages() {
-    pages=[];
+function collectPages() {
+    const result=[];
     let page=null, row=null;
     for (const g of editChars) {
-        if (!page || g.breakBefore === "page") { page={rows:[],start:Infinity}; pages.push(page); row=null; }
+        if (!page || g.breakBefore === "page") { page={rows:[],start:Infinity}; result.push(page); row=null; }
         if (!row || g.breakBefore === "line") { row=[]; page.rows.push(row); }
         if (g.space && !row.length) continue;
         row.push(g);
         if (!g.space && g.start !== null) page.start=Math.min(page.start,g.start);
     }
-    for (const p of pages) {
+    for (const p of result) {
         for (const r of p.rows) while (r.length && r.at(-1).space) r.pop();
         p.rows=p.rows.filter(r=>r.length);
     }
-    pages=pages.filter(p=>Number.isFinite(p.start) && p.rows.length);
+    return result.filter(p=>Number.isFinite(p.start) && p.rows.length);
+}
+function rebuildPages() {
+    pages=collectPages();
     currentLine=null; renderSync();
 }
-for (const id of Object.keys(toolNames)) byId(id).addEventListener("click", () => {
-    activeTool=id; selection=[]; anchor=null; updateSelection(); saveSettings();
-});
 function num(id,min,max,fallback) { const el=byId(id), v=el.valueAsNumber; return Number.isFinite(v) ? Math.max(min,Math.min(max,v)) : fallback; }
-function applyTool(index) {
-    if (activeTool==="tool-select") return;
-    if (["break-line","break-page","break-none"].includes(activeTool)) {
-        if(index===0) return;
-        layoutAutomatic=false;
-        editChars[index].breakBefore={"break-line":"line","break-page":"page","break-none":""}[activeTool];
+function finishCharEdit() {
+    // Preserve the existing automatic boundaries when a character is edited.
+    layoutAutomatic=false;
+    updateSelection(); rebuildPages(); saveProjectEdits();
+}
+function cycleChar(index) {
+    const g=editChars[index];
+    if (!g || g.space) return;
+    if (g.breakBefore === "line") {
+        // Line break -> normal.
+        g.breakBefore="";
+        g.manualEmphasis=g.emphasis=null;
+    } else if (g.emphasis) {
+        // Emphasis -> line break (exclusive states).
+        g.manualEmphasis=g.emphasis=null;
+        g.breakBefore="line";
     } else {
-        for (const i of selection) {
-            const em=activeTool==="apply-emphasis"?{color:byId("char-color").value,scale:num("char-size",50,250,110)/100}:null;
-            editChars[i].manualEmphasis=em; editChars[i].emphasis=em;
-        }
-        if(layoutAutomatic) autoLayout();
+        // Normal -> emphasis. Keep an existing page boundary until explicitly changed.
+        g.manualEmphasis=g.emphasis={color:byId("char-color").value,scale:num("char-size",50,250,110)/100};
     }
-    rebuildPages(); saveProjectEdits();
+    finishCharEdit();
+}
+function togglePage(index) {
+    const g=editChars[index];
+    if (!g || g.space || index===0) return;
+    g.breakBefore=g.breakBefore==="page"?"":"page";
+    finishCharEdit();
 }
 function updateAutoColor() {
     const seen=new Set();
@@ -656,7 +631,7 @@ function updateAutoColor() {
 }
 byId("reset-style").addEventListener("click", () => {
     for (const id of styleIds) byId(id).value=defaults[id];
-    activeTool="tool-select"; selection=[]; anchor=null; syncVisible.checked=true;
+    syncVisible.checked=true;
     applyAutomaticStyle();
     updateSelection(); updateBaseStyle(); rebuildPages(); saveSettings(); saveProjectEdits();
 });
@@ -693,10 +668,11 @@ function setSubtitleLine(page) {
         }
     }
 }
+let exportClock = null;
 function renderSync() {
-    const t=video.currentTime || 0;
+    const t=exportClock === null ? (video.currentTime || 0) : exportClock;
     syncClock.textContent=`${t.toFixed(3)}초`;
-    if (!sync || video.hidden || !syncVisible.checked || !Number.isFinite(video.duration) || Math.abs(video.duration-sync.duration)>.15) { overlay.hidden=true; return; }
+    if (!sync || !syncVisible.checked || (exportClock === null && (video.hidden || !Number.isFinite(video.duration) || Math.abs(video.duration-sync.duration)>.15))) { overlay.hidden=true; return; }
     let page=null;
     for (const candidate of pages) { if(candidate.start>t) break; page=candidate; }
     if(page!==currentLine) setSubtitleLine(page);

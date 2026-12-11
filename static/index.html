@@ -4,8 +4,15 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Lyrics Sync Studio</title>
-    <link rel="stylesheet" href="/static/style.css?v=9">
-    <script src="/static/script.js?v=9" defer></script>
+    <link rel="stylesheet" href="/static/style.css?v=10">
+    <script src="/static/script.js?v=11" defer></script>
+    <script src="/static/batch.js?v=10" defer></script>
+    <script src="/static/bulk-lyrics.js?v=1" defer></script>
+    <script src="/static/video-navigation.js?v=1" defer></script>
+    <style>
+        .video-navigation { margin-left:auto; display:flex; gap:6px; align-items:center; }
+        .batch-toolbar .video-navigation button:first-child:not(:disabled) { background:#191919; border-color:var(--border); }
+    </style>
 </head>
 <body>
     <header class="header">
@@ -23,8 +30,10 @@
                 </div>
             </div>
             <div class="video-info"><span id="video-name">선택된 영상 없음</span><span id="video-duration">--:--</span></div>
+        <div class="batch-toolbar"><button id="save-video" type="button" disabled>현재 영상 MP4 저장</button><button id="save-all" type="button" disabled>완료 영상 모두 저장</button><span id="export-status" class="muted" role="status"></span><div class="video-navigation" role="group" aria-label="영상 이동"><button id="previous-video" type="button" disabled>‹ 이전 영상</button><button id="next-video" type="button" disabled>다음 영상 ›</button></div></div>
         </section>
         <div class="settings">
+            <section class="panel batch-panel"><div class="panel-heading"><h2>영상 작업 목록</h2><span id="batch-count" class="muted">0개</span></div><div id="job-list" class="job-list"></div></section>
             <nav class="editor-tabs" aria-label="편집 메뉴">
                 <button type="button" id="tab-input" aria-pressed="true">영상 · 가사 입력</button>
                 <button type="button" id="tab-style" aria-pressed="false" disabled>가사 연출 편집</button>
@@ -33,21 +42,25 @@
             <section class="panel" aria-labelledby="file-title">
                 <div class="panel-heading"><h2 id="file-title">원본 영상</h2></div>
                 <div id="file-drop" class="drop-target file-drop">
-                    <label for="video-file" class="field-label">MP4 파일을 여기에 끌어다 놓으세요.</label>
-                    <input type="file" id="video-file" accept="video/mp4,.mp4">
+                    <label for="video-file" class="field-label">MP4 여러 개를 선택하거나 끌어다 놓으세요.</label>
+                    <input type="file" id="video-file" accept="video/mp4,.mp4" multiple>
                 </div>
-                <p class="hint">MP4 · 30초 이하 · 250MB 이하 (로컬 처리)</p>
+                <p class="hint">MP4 · 영상당 1분 이하 · 512MB 이하</p>
                 <p id="video-status" class="status" role="status" aria-live="polite"></p>
             </section>
             <section class="panel lyrics-panel" aria-labelledby="lyrics-title">
                 <div class="panel-heading"><h2 id="lyrics-title">가사 원문</h2><span id="lyrics-count" class="muted">0줄 · 0글자</span></div>
                 <label for="lyrics" class="field-label">실제 영상에서 부르는 가사</label>
                 <textarea id="lyrics" rows="4" spellcheck="false" placeholder="영상에 맞는 가사를 입력하세요.&#10;입력 줄마다 첫 글자가 자동 강조됩니다."></textarea>
-                <p class="hint">영상에서 실제로 부르는 가사를 입력하세요. 입력 줄마다 첫 글자를 강조하고, 긴 가사는 읽기 좋은 구간으로 자동 분할합니다.</p>
+                <div class="batch-toolbar" style="margin-top:5px">
+                    <button type="button" id="bulk-lyrics-apply" title="현재 입력한 전체 가사를 빈 줄 기준으로 영상 등록 순서에 배정">가사 일괄 배정</button>
+                    <span id="bulk-lyrics-status" class="status" role="status" aria-live="polite"></span>
+                </div>
+                <p class="hint">전체 가사 붙여넣기: 빈 줄마다 영상 구분 · 등록 순서대로 배정</p>
             </section>
             <section class="panel" aria-labelledby="sync-title">
                 <div class="panel-heading"><h2 id="sync-title">자동 싱크</h2><span id="sync-count" class="muted"></span></div>
-                <button type="button" id="analyze" class="primary" disabled>자동 싱크 분석</button>
+                <button type="button" id="analyze" class="primary" disabled>일괄 자동 싱크 분석</button>
                 <progress id="analysis-progress" aria-label="분석 중" hidden></progress>
                 <p id="sync-status" class="status" role="status" aria-live="polite"></p>
                 <div class="sync-controls">
@@ -60,27 +73,16 @@
             </section>
             </div>
             <section id="style-pane" class="panel style-pane" hidden>
-                <div class="panel-heading"><h2>가사 연출 편집</h2><span class="muted">싱크 유지 · 즉시 적용</span></div>
+                <div class="panel-heading">
+                    <h2>가사 연출 편집</h2>
+                    <div class="auto-style-block"><button id="apply-auto-style" type="button" title="수동 줄바꿈과 강조 초기화 · 싱크 유지">자동 연출 다시 적용</button></div>
+                </div>
                 <div class="style-scroll">
-                    <div class="edit-block auto-style-block">
-                        <h3>자동 연출</h3>
-                        <button id="apply-auto-style" type="button" title="수동 줄바꿈과 강조 초기화 · 싱크 유지">자동 연출 다시 적용</button>
-                    </div>
                     <div class="edit-block">
                         <h3>1. 줄바꿈 및 강조</h3>
-                        <div class="edit-actions">
-                            <button id="tool-select" type="button">선택 / 이동</button>
-                            <button id="break-line" type="button" title="선택 글자 앞에서 줄바꿈">줄바꿈</button>
-                            <button id="break-page" type="button" title="선택 글자 앞에서 자막 전환">자막 전환</button>
-                            <button id="break-none" type="button">분리 해제</button>
-                        </div>
                         <div class="edit-fields">
                             <label>강조 색상 <input id="char-color" type="color" value="#e6b422"></label>
                             <label>강조 크기 (%) <input id="char-size" type="number" min="50" max="250" step="5" value="110"></label>
-                        </div>
-                        <div class="edit-actions">
-                            <button id="apply-emphasis" type="button" title="클릭한 글자 강조 · Shift+클릭으로 범위 적용">강조</button>
-                            <button id="clear-emphasis" type="button">강조 해제</button>
                         </div>
                         <div id="char-picker" class="char-picker" aria-label="가사 문자 선택"></div>
                         <p id="selection-status" class="hint" aria-live="polite"></p>

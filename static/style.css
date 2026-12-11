@@ -140,3 +140,27 @@ button:disabled { opacity:.45; cursor:default; }
 .auto-style-block h3 { margin:0; }
 .auto-style-block button { background:#191919; border:1px solid var(--border); border-radius:5px; color:var(--text); padding:6px 10px; font:inherit; font-size:12px; cursor:pointer; }
 .char-picker { overflow:auto; }
+
+/* Batch queue remains visible while editing the selected video. */
+.batch-panel {flex:none; padding:8px 10px;}
+.batch-panel .panel-heading {margin-bottom:5px;}
+.job-list {max-height:112px; overflow:auto; display:grid; gap:4px;}
+.job-row {display:flex;gap:4px;min-width:0;}
+.job-select,.job-remove,.batch-toolbar button {background:#191919;border:1px solid var(--border);border-radius:5px;color:var(--text);font:inherit;cursor:pointer;padding:5px 8px;}
+.job-select {flex:1;display:flex;justify-content:space-between;gap:8px;align-items:center;min-width:0;font-size:12px;}
+.job-select[aria-pressed=true] {border-color:var(--accent);background:#432020;}
+.job-name {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.job-state {white-space:nowrap;color:var(--muted);}
+.job-state[data-state=done] {color:#86cf99;}
+.job-state[data-state=analyzing] {color:#e6b422;}
+.job-state[data-state=error] {color:#ff9292;}
+.job-remove {flex:none;}
+.batch-toolbar {display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:8px;}
+.batch-toolbar button {font-size:12px;}
+.batch-toolbar button:first-child:not(:disabled) {background:var(--accent);border-color:var(--accent);}
+#export-status {overflow-wrap:anywhere;}
+/* Transparent, source-resolution rendering surface for FFmpeg composition. */
+html:has(body.render-only),body.render-only {background:transparent!important; margin:0!important; overflow:hidden!important; display:block!important; width:100%!important;height:100%!important;}
+body.render-only .header,body.render-only .settings,body.render-only .preview .panel-heading,body.render-only .video-info,body.render-only .batch-toolbar,body.render-only #placeholder,body.render-only #video {display:none!important;}
+body.render-only .editor,body.render-only .preview,body.render-only .preview-area {display:block!important;position:static!important;max-width:none!important;width:100%!important;height:100%!important;margin:0!important;padding:0!important;background:transparent!important;border:0!important;border-radius:0!important;container-type:normal!important;}
+body.render-only #video-stage {position:absolute!important;top:0;left:0;background:transparent!important;margin:0!important;overflow:hidden!important;}

@@ -1,7 +1,11 @@
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, mkdtemp
 from threading import Lock
 import logging
+import json
+import shutil
+from starlette.background import BackgroundTask
+from scripts.video_export import inspect_video, export_video
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
@@ -11,7 +15,8 @@ BASE_DIR = Path(__file__).resolve().parent
 app = FastAPI(title="Lyrics Sync Studio")
 app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
 analysis_lock = Lock()
-MAX_BYTES = 250 * 1024 * 1024
+MAX_BYTES = 512 * 1024 * 1024
+export_lock = Lock()
 
 
 @app.get("/")
@@ -38,10 +43,11 @@ def analyze(request: Request, video: UploadFile = File(...), lyrics: str = Form(
                 while chunk := video.file.read(1024 * 1024):
                     size += len(chunk)
                     if size > MAX_BYTES:
-                        raise HTTPException(413, "영상은 250MB 이하만 분석할 수 있습니다.")
+                        raise HTTPException(413, "영상은 512MB 이하만 분석할 수 있습니다.")
                     out.write(chunk)
             if not size:
                 raise HTTPException(400, "영상 파일이 비어 있습니다.")
+            inspect_video(path)
             from scripts.sync_music_test import align_video
             return align_video(path, lyrics)
     except HTTPException:
@@ -54,6 +60,53 @@ def analyze(request: Request, video: UploadFile = File(...), lyrics: str = Form(
     finally:
         video.file.close()
         analysis_lock.release()
+
+
+@app.post("/api/export")
+def render_video(request: Request, video: UploadFile = File(...), scene: str = Form(...)):
+    origin = request.headers.get("origin")
+    if origin and origin != str(request.base_url).rstrip("/"):
+        raise HTTPException(403, "로컬 편집기에서만 출력할 수 있습니다.")
+    if Path(video.filename or "").suffix.lower() != ".mp4":
+        raise HTTPException(400, "MP4 영상을 선택해 주세요.")
+    if len(scene) > 2_000_000:
+        raise HTTPException(400, "자막 설정이 너무 큽니다.")
+    if not export_lock.acquire(blocking=False):
+        raise HTTPException(409, "다른 영상을 저장 중입니다.")
+    folder = None
+    handed_off = False
+    try:
+        data = json.loads(scene)
+        folder = Path(mkdtemp(prefix="lyrics-export-"))
+        source = folder / "source.mp4"
+        size = 0
+        with source.open("wb") as out:
+            while chunk := video.file.read(1024 * 1024):
+                size += len(chunk)
+                if size > MAX_BYTES:
+                    raise HTTPException(413, "영상은 512MB 이하만 저장할 수 있습니다.")
+                out.write(chunk)
+        if not size:
+            raise ValueError("영상이 비어 있습니다.")
+        output = folder / "result.mp4"
+        export_video(source, output, data, "http://127.0.0.1:8081", folder)
+        name = "@" + Path(video.filename or "video.mp4").name
+        response = FileResponse(output, media_type="video/mp4", filename=name,
+                                background=BackgroundTask(shutil.rmtree, folder, ignore_errors=True))
+        handed_off = True
+        return response
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except Exception:
+        logging.exception("Video export failed")
+        raise HTTPException(500, "MP4 저장 실패. 서버 터미널의 오류를 확인해 주세요.")
+    finally:
+        video.file.close()
+        if folder is not None and not handed_off:
+            shutil.rmtree(folder, ignore_errors=True)
+        export_lock.release()
 
 
 @app.get("/api/fonts")
