@@ -46,3 +46,53 @@ input:focus-visible, textarea:focus-visible { outline: 2px solid #e35a55; outlin
 .drop-target { border: 2px dashed transparent; transition: border-color .15s, background-color .15s; }
 .file-drop { border-color: var(--border); border-radius: 8px; padding: 16px; background: #191919; }
 .drop-target.drag-active { border-color: var(--accent); background-color: #351c1c; }
+
+/* Experimental time-driven preview. Full line reserves its layout. */
+.subtitle-overlay { position:absolute; left:5%; right:5%; bottom:23%; pointer-events:none; text-align:center; font-weight:700; font-size: var(--subtitle-size, 18px); line-height:1.5; color:white; text-shadow:0 1px 2px #000, 1px 0 2px #000, -1px 0 2px #000, 0 -1px 2px #000; overflow-wrap:anywhere; }
+.subtitle-word { display:inline-block; max-width:100%; }
+.subtitle-char { opacity:0; }
+.sync-controls { display:flex; flex-wrap:wrap; align-items:center; gap:12px; margin-top:14px; }
+.sync-controls label { display:flex; align-items:center; gap:4px; }
+.sync-warnings { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
+.sync-warnings button { border:1px solid var(--border); border-radius:5px; background:#181818; color:#ffd19b; cursor:pointer; padding:6px 9px; font:inherit; }
+.sync-warnings button:disabled { cursor:default; opacity:.65; }
+
+/* Desktop editor: fit the browser viewport; scroll only inside long content. */
+.header { padding: 14px 24px 12px; }
+h1 { font-size: 22px; margin-bottom: 3px; }
+.editor { gap: 12px; padding: 0 24px 12px; align-items: stretch; }
+.settings { gap: 10px; grid-template-rows: auto minmax(0,1fr) auto; }
+.panel { padding: 12px 14px; }
+.panel-heading { margin-bottom: 9px; }
+h2 { font-size: 15px; }
+.file-drop { padding: 8px; }
+.field-label { margin-bottom: 5px; }
+input[type=file] { padding: 5px; }
+input[type=file]::file-selector-button { padding: 6px 10px; }
+.hint { margin-top: 6px; line-height: 1.4; }
+.status { margin-top: 5px; }
+.preview { display: flex; flex-direction: column; min-height: 0; }
+.preview-area { flex: 1; min-height: 0; container-type: size; }
+.video-stage { flex: none; width: min(100%, calc(100cqh * var(--video-ratio))); max-height: 100%; }
+.video-info { margin-top: 8px; }
+#video-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lyrics-panel { display: flex; flex-direction: column; min-height: 0; }
+textarea { flex: 1; min-height: 75px; resize: none; padding: 8px; line-height: 1.6; }
+.sync-controls { margin-top: 8px; gap: 8px; }
+.sync-warnings { max-height: 66px; overflow-y: auto; margin-top: 5px; }
+.sync-warnings button { padding: 4px 6px; font-size: 12px; }
+.primary { width: 100%; border: 0; border-radius: 6px; padding: 10px; background: var(--accent); color: #fff; font: inherit; font-weight: bold; cursor: pointer; }
+.primary:disabled { opacity: .5; cursor: default; }
+progress { width: 100%; height: 6px; margin-top: 6px; accent-color: var(--accent); }
+@media (min-width: 801px) and (min-height: 570px) {
+    body { height: 100vh; height: 100dvh; display: flex; flex-direction: column; overflow: hidden; }
+    .header { flex: none; width: 100%; }
+    .editor { flex: 1; width: 100%; min-height: 0; }
+    .settings { min-height: 0; overflow-y: auto; }
+}
+@media (max-width: 800px), (max-height: 569px) {
+    .editor { grid-template-columns: minmax(0, 1fr); }
+    .settings { grid-template-rows: auto auto auto; }
+    .preview-area { flex: none; height: 55vh; min-height: 200px; }
+    textarea { flex: none; min-height: 100px; }
+}

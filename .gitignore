@@ -28,3 +28,7 @@ outputs/
 temp/
 models/
 cache/
+
+# Test Files
+test_data/
+test_output/
