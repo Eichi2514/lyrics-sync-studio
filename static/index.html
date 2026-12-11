@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Lyrics Sync Studio</title>
+    <link rel="stylesheet" href="/static/style.css?v=3">
+    <script src="/static/script.js?v=3" defer></script>
+</head>
+<body>
+    <header class="header">
+        <div><h1>Lyrics Sync Studio</h1><p>가사 자동 싱크 및 애니메이션 프로그램</p></div>
+        <span class="connection"><span aria-hidden="true"></span> 로컬 편집기</span>
+    </header>
+    <main class="editor">
+        <section class="panel preview" aria-labelledby="preview-title">
+            <div class="panel-heading"><h2 id="preview-title">영상 미리보기</h2><span id="video-format" class="muted">9:16 · 기본</span></div>
+            <div class="preview-area drop-target" id="preview-drop">
+                <div id="video-stage" class="video-stage">
+                    <div id="placeholder" class="placeholder"><strong>영상 미리보기</strong><span>MP4 파일을 끌어다 놓거나 선택해 주세요.</span></div>
+                    <video id="video" controls playsinline preload="metadata" hidden></video>
+                </div>
+            </div>
+            <div class="video-info"><span id="video-name">선택된 영상 없음</span><span id="video-duration">--:--</span></div>
+        </section>
+        <div class="settings">
+            <section class="panel" aria-labelledby="file-title">
+                <div class="panel-heading"><h2 id="file-title">원본 영상</h2></div>
+                <div id="file-drop" class="drop-target file-drop">
+                    <label for="video-file" class="field-label">MP4 파일을 여기에 끌어다 놓으세요.</label>
+                    <input type="file" id="video-file" accept="video/mp4,.mp4">
+                </div>
+                <p class="hint">가사가 삽입되지 않은 원본 영상을 선택하세요. 이 단계에서는 브라우저에서 직접 재생하며 서버로 업로드하지 않습니다.</p>
+                <p id="video-status" class="status" role="status" aria-live="polite"></p>
+            </section>
+            <section class="panel lyrics-panel" aria-labelledby="lyrics-title">
+                <div class="panel-heading"><h2 id="lyrics-title">가사 원문</h2><span id="lyrics-count" class="muted">0줄 · 0글자</span></div>
+                <label for="lyrics" class="field-label">실제 영상에서 부르는 가사</label>
+                <textarea id="lyrics" rows="10" spellcheck="false" placeholder="영상에 맞는 가사를 입력하세요.&#10;줄바꿈은 그대로 유지됩니다."></textarea>
+                <p class="hint">숏츠에 포함된 가사 구간만 원문 그대로 입력하세요. 현재는 입력 및 재생 기능만 제공하며, 자동 싱크와 가사 합성은 아직 연결되지 않았습니다.</p>
+            </section>
+        </div>
+    </main>
+</body>
+</html>

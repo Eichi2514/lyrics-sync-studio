@@ -1,0 +1,30 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+.env
+.env.*
+
+# IDE
+.vscode/
+.idea/
+
+# Media
+*.mp4
+*.mp3
+*.wav
+*.flac
+*.m4a
+
+# AI Models
+*.pt
+*.pth
+*.onnx
+*.safetensors
+
+# Generated Files
+uploads/
+outputs/
+temp/
+models/
+cache/
