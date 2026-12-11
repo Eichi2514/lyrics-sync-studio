@@ -4,8 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Lyrics Sync Studio</title>
-    <link rel="stylesheet" href="/static/style.css?v=10">
-    <script src="/static/script.js?v=11" defer></script>
+    <link rel="stylesheet" href="/static/style.css?v=12">
+    <script src="/static/script.js?v=12" defer></script>
     <script src="/static/batch.js?v=10" defer></script>
     <script src="/static/bulk-lyrics.js?v=1" defer></script>
     <script src="/static/video-navigation.js?v=1" defer></script>
@@ -77,16 +77,20 @@
                     <h2>가사 연출 편집</h2>
                     <div class="auto-style-block"><button id="apply-auto-style" type="button" title="수동 줄바꿈과 강조 초기화 · 싱크 유지">자동 연출 다시 적용</button></div>
                 </div>
-                <div class="style-scroll">
-                    <div class="edit-block">
-                        <h3>1. 줄바꿈 및 강조</h3>
+                <div class="lyric-workspace">
+                    <div id="char-picker" class="char-picker" aria-label="가사 문자 선택"></div>
+                    <p id="selection-status" class="hint" aria-live="polite"></p>
+                </div>
+                <details class="style-options">
+                    <summary>자막 스타일 및 애니메이션 설정</summary>
+                    <div class="style-options-body">
+                        <div class="edit-block">
+                            <h3>1. 강조 설정</h3>
                         <div class="edit-fields">
                             <label>강조 색상 <input id="char-color" type="color" value="#e6b422"></label>
                             <label>강조 크기 (%) <input id="char-size" type="number" min="50" max="250" step="5" value="110"></label>
                         </div>
-                        <div id="char-picker" class="char-picker" aria-label="가사 문자 선택"></div>
-                        <p id="selection-status" class="hint" aria-live="polite"></p>
-                    </div>
+                        </div>
                     <div class="edit-block">
                         <h3>2. 기본 자막 스타일</h3>
                         <div class="edit-fields">
@@ -107,8 +111,9 @@
                             <label>강도 (%) <input id="effect-strength" type="number" min="0" max="200" step="10" value="100"></label>
                         </div>
                     </div>
-                </div>
-                <div class="edit-footer"><button id="reset-style" type="button" title="공통 스타일과 수동 연출 설정을 초기화합니다.">기본 자동 연출로 복원</button><span class="muted"><span id="storage-status" role="status">설정 자동 저장</span></span></div>
+                        <div class="edit-footer"><button id="reset-style" type="button" title="공통 스타일과 수동 연출 설정을 초기화합니다.">기본 자동 연출로 복원</button><span class="muted"><span id="storage-status" role="status">설정 자동 저장</span></span></div>
+                    </div>
+                </details>
             </section>
         </div>
     </main>

@@ -522,7 +522,7 @@ function buildPicker() {
         });
         btn.addEventListener("contextmenu", event => {
             event.preventDefault();
-            togglePage(i);
+            toggleEmphasis(i);
             seekToChar();
         });
         pickerNodes.push(btn);
@@ -562,15 +562,15 @@ function updateSelection() {
     reflowPicker();
     for (const btn of picker.querySelectorAll("button")) {
         const i=Number(btn.dataset.index), g=editChars[i];
-        const state = g.breakBefore === "line" ? "줄바꿈" : g.emphasis ? "강조" : "기본";
-        const page = g.breakBefore === "page" ? " · 자막 전환" : "";
-        btn.title = `${state}${page} · ${g.start === null ? "미정렬" : g.start.toFixed(3)+"초"}`;
-        btn.setAttribute("aria-label", `${g.char}: ${state}${page}`);
+        const state = g.breakBefore === "line" ? "줄바꿈" : g.breakBefore === "page" ? "자막 전환" : "기본";
+        const emphasis = g.emphasis ? " · 강조" : "";
+        btn.title = `${state}${emphasis} · ${g.start === null ? "미정렬" : g.start.toFixed(3)+"초"}`;
+        btn.setAttribute("aria-label", `${g.char}: ${state}${emphasis}`);
         btn.dataset.break=g.breakBefore;
         btn.classList.toggle("emphasized",Boolean(g.emphasis));
         btn.style.color=g.emphasis?.color || "";
     }
-    byId("selection-status").textContent = "클릭: 기본 → 강조 → 줄바꿈 · 우클릭: 자막 전환";
+    byId("selection-status").textContent = "클릭: 기본 → 줄바꿈 → 자막 전환 → 기본 · 우클릭: 강조";
 }
 function collectPages() {
     const result=[];
@@ -601,24 +601,16 @@ function finishCharEdit() {
 function cycleChar(index) {
     const g=editChars[index];
     if (!g || g.space) return;
-    if (g.breakBefore === "line") {
-        // Line break -> normal.
-        g.breakBefore="";
-        g.manualEmphasis=g.emphasis=null;
-    } else if (g.emphasis) {
-        // Emphasis -> line break (exclusive states).
-        g.manualEmphasis=g.emphasis=null;
-        g.breakBefore="line";
-    } else {
-        // Normal -> emphasis. Keep an existing page boundary until explicitly changed.
-        g.manualEmphasis=g.emphasis={color:byId("char-color").value,scale:num("char-size",50,250,110)/100};
-    }
+    g.breakBefore = g.breakBefore === "line" ? "page" : g.breakBefore === "page" ? "" : "line";
     finishCharEdit();
 }
-function togglePage(index) {
+function toggleEmphasis(index) {
     const g=editChars[index];
-    if (!g || g.space || index===0) return;
-    g.breakBefore=g.breakBefore==="page"?"":"page";
+    if (!g || g.space) return;
+    g.manualEmphasis=g.emphasis=g.emphasis ? null : {
+        color:byId("char-color").value, scale:num("char-size",50,250,110)/100
+    };
+    // Keep existing subtitle boundaries while toggling emphasis.
     finishCharEdit();
 }
 function updateAutoColor() {

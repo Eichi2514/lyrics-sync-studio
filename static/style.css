@@ -164,3 +164,21 @@ html:has(body.render-only),body.render-only {background:transparent!important; m
 body.render-only .header,body.render-only .settings,body.render-only .preview .panel-heading,body.render-only .video-info,body.render-only .batch-toolbar,body.render-only #placeholder,body.render-only #video {display:none!important;}
 body.render-only .editor,body.render-only .preview,body.render-only .preview-area {display:block!important;position:static!important;max-width:none!important;width:100%!important;height:100%!important;margin:0!important;padding:0!important;background:transparent!important;border:0!important;border-radius:0!important;container-type:normal!important;}
 body.render-only #video-stage {position:absolute!important;top:0;left:0;background:transparent!important;margin:0!important;overflow:hidden!important;}
+
+/* Give the lyric chips the remaining height; style controls are secondary. */
+.style-pane .panel-heading { flex:none; }
+.lyric-workspace { display:flex; flex-direction:column; flex:1 1 0; min-height:0; min-width:0; }
+.lyric-workspace .char-picker { flex:1 1 0; max-height:none; min-height:0; margin-top:0; }
+.lyric-workspace #selection-status { flex:none; margin:6px 0 0; }
+.style-options { flex:0 0 auto; min-width:0; margin-top:8px; border-top:1px solid var(--border); }
+.style-options summary { padding:9px 0 2px; cursor:pointer; font-weight:600; font-size:13px; }
+.style-options[open] { display:flex; flex-direction:column; max-height:42%; min-height:0; }
+.style-options[open] summary { flex:none; }
+.style-options-body { overflow:auto; min-height:0; max-height: min(30vh, 300px); padding-right:5px; }
+.style-options .edit-block { padding:8px 0; }
+.style-options .edit-footer { padding-bottom:4px; }
+@media (max-width:800px), (max-height:569px) {
+    .lyric-workspace .char-picker { flex:auto; min-height:240px; max-height:55vh; }
+    .style-options[open] { max-height:none; }
+    .style-options-body { max-height:45vh; }
+}
