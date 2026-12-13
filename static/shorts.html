@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Lyrics Sync Studio - 숏츠 자동 생성</title>
+    <link rel="stylesheet" href="/static/style.css?v=19">
+    <script src="/static/project-config.js" defer></script>
+    <script src="/static/shorts.js?v=13" defer></script>
+</head>
+<body>
+    <header class="header">
+        <div><h1>Lyrics Sync Studio</h1><p>가사 자동 싱크 및 애니메이션 프로그램</p></div>
+        <nav class="main-navigation" aria-label="메인 메뉴">
+            <a href="/">숏츠 자막 편집</a>
+            <a href="/shorts" aria-current="page">숏츠 자동 생성</a>
+        </nav>
+        <span class="connection"><span aria-hidden="true"></span> 로컬 편집기</span>
+    </header>
+    <main class="editor shorts-editor">
+        <section class="panel preview" aria-labelledby="longform-preview-title">
+            <div class="panel-heading"><h2 id="longform-preview-title">롱폼 영상 미리보기</h2><span id="longform-format" class="muted">16:9</span></div>
+            <div class="preview-area drop-target" id="longform-preview-drop">
+                <div class="video-stage" id="longform-stage" style="--video-ratio:1.7777777778">
+                    <div class="placeholder" id="longform-placeholder"><strong>롱폼 영상 미리보기</strong><span>MP4 파일을 끌어다 놓거나 선택해 주세요.</span></div>
+                    <video id="longform-video" controls playsinline preload="metadata" hidden></video>
+                </div>
+            </div>
+            <div class="video-info"><span id="longform-name">선택된 영상 없음</span><span id="longform-duration">--:--</span></div>
+        </section>
+        <div class="shorts-settings">
+            <div class="shorts-files">
+                <section class="panel drop-target" id="longform-drop">
+                    <div class="panel-heading"><h2><label for="longform-file">롱폼 영상</label></h2><span class="muted">MP4</span></div>
+                    <input type="file" id="longform-file" accept="video/mp4,.mp4">
+                    <p id="longform-status" class="status" role="status"></p>
+                </section>
+                <section class="panel drop-target" id="shorts-title-drop">
+                    <div class="panel-heading"><h2><label for="shorts-title-file">제목 이미지</label></h2><span class="muted">선택</span></div>
+                    <input type="file" id="shorts-title-file" accept="image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp">
+                    <div class="shorts-title-details" id="shorts-title-actions" hidden>
+                        <span id="shorts-title-name" class="muted"></span>
+                        <button type="button" id="open-title">미리보기</button>
+                        <button type="button" id="shorts-title-clear">제거</button>
+                    </div>
+                    <p id="shorts-title-status" class="status" role="status"></p>
+                </section>
+            </div>
+            <section class="panel shorts-lyrics-panel">
+                <div class="panel-heading"><h2>전체 가사</h2><span id="longform-lyrics-count" class="muted">0줄 · 0글자</span></div>
+                <textarea id="longform-lyrics" rows="5" spellcheck="false" aria-label="전체 가사" placeholder="전체 가사를 입력하세요.&#10;빈 줄을 기준으로 숏츠 구간을 나눕니다."></textarea>
+            </section>
+            <section class="panel shorts-generation">
+                <details id="shorts-plan">
+                    <summary>숏츠 분할 예정 목록 <span id="shorts-count" class="muted">0개</span></summary>
+                    <p id="shorts-plan-hint" class="hint"></p>
+                    <div id="shorts-list" class="shorts-list"></div>
+                </details>
+                <p id="boundary-warning" class="status error" role="status"></p>
+                <div class="shorts-controls">
+                    <label>앞 여유(초) <input id="lead" type="number" min="0" max="5" step="0.1" value="0.5" required></label>
+                    <label>뒤 여유(초) <input id="tail" type="number" min="0" max="5" step="0.1" value="0.5" required></label>
+                    <label>오디오 페이드 인(초) <input id="fade-in" type="number" min="0" max="5" step="0.1" value="0.5" required></label>
+                    <label>오디오 페이드 아웃(초) <input id="fade-out" type="number" min="0" max="5" step="0.1" value="0.5" required></label>
+                </div>
+                <button type="button" id="generate-shorts" class="primary">숏츠 자동 생성</button>
+                <div class="sync-cache-row">
+                    <span id="cache-status" role="status">동일 영상과 가사의 저장된 싱크를 재사용합니다.</span>
+                    <button type="button" id="force-sync" title="저장된 싱크를 무시하고 다시 분석한 뒤 전체 숏츠를 생성합니다.">강제 재분석 후 생성</button>
+                </div>
+                <section id="shorts-progress" hidden aria-label="생성 진행 상황">
+                    <div><strong id="progress-stage" role="status"></strong><b id="progress-percent"></b></div>
+                    <progress id="shorts-meter" max="1" aria-label="전체 작업 진행률"></progress>
+                    <div><span id="progress-count"></span><span id="progress-time"></span></div>
+                </section>
+                <p class="status" id="render-status" role="status"></p>
+                <p id="analysis-status" class="status" role="status"></p>
+                <button type="button" id="jump-results" hidden>완료 영상 보기 · 자막 수정</button>
+                <button type="button" id="edit-all-shorts" hidden>숏츠 일괄 수정</button>
+                <button type="button" id="download-shorts" hidden>생성한 MP4 일괄 저장</button>
+                <div id="shorts-results"></div>
+            </section>
+        </div>
+    </main>
+    <dialog id="title-dialog" aria-labelledby="title-dialog-heading">
+        <div class="panel-heading">
+            <h2 id="title-dialog-heading">제목 이미지 미리보기</h2>
+            <button type="button" id="close-title">닫기</button>
+        </div>
+        <div class="title-layout">
+            <div class="title-player">
+                <div id="shorts-title-preview" class="drop-target">
+                    <video id="title-background" playsinline preload="metadata" hidden></video>
+                    <img id="shorts-title-image" class="shorts-title-art" alt="제목 이미지">
+                </div>
+                <div id="title-transport" hidden>
+                    <input type="range" id="title-timeline" min="0" max="0" step="0.001" value="0" aria-label="롱폼 영상 재생 위치">
+                    <div>
+                        <button type="button" id="title-play">재생</button>
+                        <span id="title-time">0:00 / 0:00</span>
+                    </div>
+                    <p id="title-crop-status" class="status" role="status"></p>
+                </div>
+            </div>
+            <div class="title-fields">
+                <div class="title-field">
+                    <label for="title-size-number">크기</label>
+                    <input id="title-size-number" type="number" min="1" max="200" step="0.1" value="70" required> %
+                    <input type="range" id="title-size" aria-label="크기" min="1" max="200" step="0.1" value="70">
+                </div>
+                <div class="title-field">
+                    <label for="title-top-number">상단 여백</label>
+                    <input id="title-top-number" type="number" min="0" max="100" step="0.1" value="5" required> %
+                    <input type="range" id="title-top" aria-label="상단 여백" min="0" max="100" step="0.1" value="5">
+                </div>
+                <div class="title-field">
+                    <label for="title-x-number">좌우 위치</label>
+                    <input id="title-x-number" type="number" min="-50" max="50" step="0.1" value="0" required> %
+                    <input type="range" id="title-x" aria-label="좌우 위치" min="-50" max="50" step="0.1" value="0">
+                </div>
+                <p class="hint">왼쪽 − · 중앙 0 · 오른쪽 +</p>
+                <p class="status" id="title-saved" role="status"></p>
+            </div>
+        </div>
+    </dialog>
+    <dialog id="clip-editor">
+        <div class="panel-heading">
+            <h2 id="clip-heading">자막 편집</h2>
+            <button type="button" id="close-editor">닫기</button>
+        </div>
+        <iframe title="개별 숏츠 자막 편집"></iframe>
+    </dialog>
+</body>
+</html>

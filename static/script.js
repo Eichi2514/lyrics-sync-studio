@@ -261,30 +261,72 @@ let layoutAutomatic = true;
 const AUTO_COLOR = "#e6b422";
 const AUTO_SCALE = 1.10;
 const measureContext = document.createElement("canvas").getContext("2d");
-const defaults = { "base-font":"Malgun Gothic", "base-size":"5.2", "base-color":"#ffffff", "outline-color":"#000000", "outline-width":"3", "base-bottom":"23", "effect-kind":"fade", "effect-duration":"120", "effect-strength":"100", "char-color":AUTO_COLOR, "char-size":"110" };
+const defaults = { "base-font":"Jalnan", "base-size":"5.2", "base-color":"#ffffff", "outline-color":"#000000", "outline-width":"5", "base-bottom":"15", "effect-kind":"pop", "effect-duration":"120", "effect-strength":"100", "char-color":AUTO_COLOR, "char-size":"110" };
+if (window.__shortsEditor || window.__exportRender) {
+    defaults["base-x"] = "0";
+    const offset = document.createElement("label");
+    offset.innerHTML = '자막 좌우 위치 (%) <input id="base-x" type="number" min="-50" max="50" step="0.1" value="0">';
+    byId("base-bottom").closest("label").after(offset);
+}
 const styleIds = Object.keys(defaults);
-const SETTINGS_KEY = "lyrics-sync-studio:settings:v1";
-function loadStored(key) { try { return JSON.parse(localStorage.getItem(key)); } catch { return null; } }
+const SETTINGS_KEY = "lyrics-sync-studio:settings:v2";
+const persistSettings = window.LYRICS_STORAGE_ENABLED === true && !window.__exportRender;
+const pageEdits = new Map();
+if (!persistSettings) byId("storage-status").textContent = "현재 페이지에만 적용";
+function loadStored(key) {
+    if (!persistSettings) return pageEdits.get(key);
+    try { return JSON.parse(localStorage.getItem(key)); } catch { return null; }
+}
 function store(key, value) {
+    if (window.__shortsEditor || window.__exportRender) return;
+    if (!persistSettings) {
+        pageEdits.set(key, structuredClone(value));
+        return;
+    }
     try { localStorage.setItem(key, JSON.stringify(value)); byId("storage-status").textContent="설정 자동 저장됨"; }
     catch { byId("storage-status").textContent="설정 저장 실패 (브라우저 저장 공간/권한 확인)"; }
 }
-function saveSettings() {
-    const fields = Object.fromEntries(styleIds.map(id => [id,byId(id).value]));
-    store(SETTINGS_KEY,{fields, visible:syncVisible.checked, volume:video.volume, muted:video.muted});
+function readSettings() {
+    if (!persistSettings) return null;
+    const raw = localStorage.getItem(SETTINGS_KEY);
+    if (raw === null) return null;
+    const saved = JSON.parse(raw);
+    const record = value => value && typeof value === "object" && !Array.isArray(value);
+    if (!record(saved) || ("fields" in saved && !record(saved.fields))) {
+        throw new Error("Invalid settings");
+    }
+    return saved;
+}
+function settingsReadError() {
+    byId("storage-status").textContent = "저장된 설정을 읽을 수 없어 기존 값을 보존했습니다.";
+}
+function saveSettings(changes) {
+    if (!persistSettings) return;
+    if (window.__shortsEditor || window.__exportRender) return;
+    // Merge just the edited values with the latest v2 record, including unknown fields.
+    try {
+        const saved = readSettings() ?? {
+            fields: {...defaults}, visible:true, volume:1, muted:false
+        };
+        store(SETTINGS_KEY, {
+            ...saved, ...changes, fields:{...saved.fields, ...changes.fields}
+        });
+    } catch { settingsReadError(); }
 }
 function restoreSettings() {
-    const saved=loadStored(SETTINGS_KEY);
-    if (!saved) return;
+    if (window.__exportRender) return;
+    let saved;
+    try { saved = readSettings(); }
+    catch { settingsReadError(); return; }
     for (const id of styleIds) {
-        const val=saved.fields?.[id];
-        if (typeof val!=="string") continue;
-        const el=byId(id); el.value=val;
-        if (!el.value) el.value=defaults[id];
+        const el = byId(id);
+        const val = saved?.fields?.[id] ?? defaults[id];
+        el.value = val;
+        if (!el.value && el.type !== "text") el.value = defaults[id];
     }
-    if (typeof saved.visible==="boolean") syncVisible.checked=saved.visible;
-    if (typeof saved.volume==="number" && saved.volume>=0 && saved.volume<=1) video.volume=saved.volume;
-    if (typeof saved.muted==="boolean") video.muted=saved.muted;
+    if (typeof saved?.visible === "boolean") syncVisible.checked = saved.visible;
+    if (typeof saved?.volume === "number" && saved.volume >= 0 && saved.volume <= 1) video.volume = saved.volume;
+    if (typeof saved?.muted === "boolean") video.muted = saved.muted;
 }
 function projectIdentity() {
     if (!selectedFile || !sync) return null;
@@ -374,13 +416,16 @@ function initEditor() {
 }
 // Only the first letter of each ORIGINAL input line is emphasized.
 // Automatically inserted display rows/pages never create extra acrostic initials.
+function autoEmphasisScale() {
+    return window.__shortsEditor ? num("char-size",50,250,110)/100 : AUTO_SCALE;
+}
 function applyAutomaticStyle() {
     const emphasizedLines = new Set();
     for (const g of editChars) {
         delete g.manualEmphasis;
         g.emphasis = null;
         if (!g.space && /[\p{L}\p{N}]/u.test(g.char) && !emphasizedLines.has(g.lineIndex)) {
-            g.emphasis = {color: byId("char-color").value, scale: AUTO_SCALE};
+            g.emphasis = {color: byId("char-color").value, scale: autoEmphasisScale()};
             emphasizedLines.add(g.lineIndex);
         }
     }
@@ -618,32 +663,39 @@ function updateAutoColor() {
     for (const g of editChars) {
         if(g.space || !/[\p{L}\p{N}]/u.test(g.char) || seen.has(g.lineIndex)) continue;
         seen.add(g.lineIndex);
-        if(!Object.hasOwn(g,"manualEmphasis")) g.emphasis={color:byId("char-color").value,scale:AUTO_SCALE};
+        if(!Object.hasOwn(g,"manualEmphasis")) g.emphasis={color:byId("char-color").value,scale:autoEmphasisScale()};
     }
 }
 byId("reset-style").addEventListener("click", () => {
     for (const id of styleIds) byId(id).value=defaults[id];
     syncVisible.checked=true;
     applyAutomaticStyle();
-    updateSelection(); updateBaseStyle(); rebuildPages(); saveSettings(); saveProjectEdits();
+    updateSelection(); updateBaseStyle(); rebuildPages();
+    saveSettings({fields:defaults, visible:true}); saveProjectEdits();
 });
 function updateBaseStyle() {
     overlay.style.setProperty("--subtitle-size", `${stage.clientWidth * num("base-size",1,15,5.2)/100}px`);
     overlay.style.fontFamily=fontFamily();
     overlay.style.color=byId("base-color").value;
-    overlay.style.bottom=`${num("base-bottom",0,90,23)}%`;
-    overlay.style.webkitTextStroke=`${stage.clientWidth/1080*num("outline-width",0,15,3)}px ${byId("outline-color").value}`;
+    if (byId("base-x")) {
+        const x = num("base-x",-50,50,0);
+        overlay.style.left = (5+x) + "%";
+        overlay.style.right = (5-x) + "%";
+    }
+    overlay.style.bottom=`${num("base-bottom",0,90,15)}%`;
+    overlay.style.webkitTextStroke=`${stage.clientWidth/1080*num("outline-width",0,15,5)}px ${byId("outline-color").value}`;
     overlay.style.textShadow="none";
     renderSync();
 }
 for (const id of styleIds) byId(id).addEventListener("input", () => {
-    if(id==="char-color") updateAutoColor();
+    if(id==="char-color" || (id==="char-size" && window.__shortsEditor)) updateAutoColor();
     updateBaseStyle();
-    if (sync && (id === "base-font" || id === "base-size" || id === "char-color")) {
+    if (sync && (id === "base-font" || id === "base-size" || id === "char-color" || (id === "char-size" && window.__shortsEditor))) {
         if(layoutAutomatic) autoLayout();
         updateSelection(); rebuildPages();
     }
-    saveSettings();
+    const field = byId(id);
+    if (field.value && field.validity.valid) saveSettings({fields:{[id]:field.value}});
 });
 function setSubtitleLine(page) {
     currentLine=page; overlay.replaceChildren(); glyphs=[];
@@ -692,8 +744,15 @@ function renderSync() {
     }
 }
 for (const event of ["timeupdate","seeking","seeked","pause","ended"]) video.addEventListener(event,renderSync);
-syncVisible.addEventListener("change",()=>{renderSync();saveSettings();});
-video.addEventListener("volumechange",saveSettings);
+syncVisible.addEventListener("change",()=>{renderSync();saveSettings({visible:syncVisible.checked});});
+// Restoring volume/mute queues asynchronous events. Ignore those and stale tab values.
+let lastVolume = video.volume, lastMuted = video.muted;
+video.addEventListener("volumechange", () => {
+    const changes = {};
+    if (video.volume !== lastVolume) changes.volume = lastVolume = video.volume;
+    if (video.muted !== lastMuted) changes.muted = lastMuted = video.muted;
+    if (Object.keys(changes).length) saveSettings(changes);
+});
 updateSelection();
 let animationFrame = 0;
 function tick() { renderSync(); if (!video.paused && !video.ended) animationFrame = requestAnimationFrame(tick); }

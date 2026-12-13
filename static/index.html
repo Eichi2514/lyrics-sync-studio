@@ -4,8 +4,9 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Lyrics Sync Studio</title>
-    <link rel="stylesheet" href="/static/style.css?v=12">
-    <script src="/static/script.js?v=12" defer></script>
+    <link rel="stylesheet" href="/static/style.css?v=16">
+    <script src="/static/project-config.js" defer></script>
+    <script src="/static/script.js?v=15" defer></script>
     <script src="/static/batch.js?v=10" defer></script>
     <script src="/static/bulk-lyrics.js?v=1" defer></script>
     <script src="/static/video-navigation.js?v=1" defer></script>
@@ -17,6 +18,10 @@
 <body>
     <header class="header">
         <div><h1>Lyrics Sync Studio</h1><p>가사 자동 싱크 및 애니메이션 프로그램</p></div>
+        <nav class="main-navigation" aria-label="메인 메뉴">
+            <a href="/" aria-current="page">숏츠 자막 편집</a>
+            <a href="/shorts">숏츠 자동 생성</a>
+        </nav>
         <span class="connection"><span aria-hidden="true"></span> 로컬 편집기</span>
     </header>
     <main class="editor">
@@ -94,19 +99,19 @@
                     <div class="edit-block">
                         <h3>2. 기본 자막 스타일</h3>
                         <div class="edit-fields">
-                            <label>글꼴 (검색 또는 직접 입력) <input id="base-font" list="font-list" value="Malgun Gothic" autocomplete="off"><datalist id="font-list"></datalist></label>
+                            <label>글꼴 (검색 또는 직접 입력) <input id="base-font" list="font-list" value="Jalnan" autocomplete="off"><datalist id="font-list"></datalist></label>
                             <div class="font-tools"><span id="font-status" class="hint" role="status"></span><button id="refresh-fonts" type="button">설치 글꼴 새로 조회</button></div>
                             <label>글자 크기 (% 영상 너비) <input id="base-size" type="number" min="1" max="15" step="0.1" value="5.2"></label>
                             <label>글자 색상 <input id="base-color" type="color" value="#ffffff"></label>
                             <label>외곽선 색상 <input id="outline-color" type="color" value="#000000"></label>
-                            <label>외곽선 두께 (1080px 기준) <input id="outline-width" type="number" min="0" max="15" step="1" value="3"></label>
-                            <label>하단 여백 (%) <input id="base-bottom" type="number" min="0" max="90" value="23"></label>
+                            <label>외곽선 두께 (1080px 기준) <input id="outline-width" type="number" min="0" max="15" step="1" value="5"></label>
+                            <label>하단 여백 (%) <input id="base-bottom" type="number" min="0" max="90" value="15"></label>
                         </div>
                     </div>
                     <div class="edit-block">
                         <h3>3. 등장 애니메이션</h3>
                         <div class="edit-fields">
-                            <label>효과 <select id="effect-kind"><option value="fade">페이드</option><option value="none">없음</option><option value="pop">팝업</option><option value="slide-up">위로 슬라이드</option><option value="slide-left">왼쪽에서 슬라이드</option><option value="bounce">바운스</option><option value="rotate">회전</option><option value="blur">블러 해제</option><option value="zoom-out">축소 등장</option><option value="reveal">마스크 리빌</option></select></label>
+                            <label>효과 <select id="effect-kind"><option value="fade">페이드</option><option value="none">없음</option><option value="pop" selected>팝업</option><option value="slide-up">위로 슬라이드</option><option value="slide-left">왼쪽에서 슬라이드</option><option value="bounce">바운스</option><option value="rotate">회전</option><option value="blur">블러 해제</option><option value="zoom-out">축소 등장</option><option value="reveal">마스크 리빌</option></select></label>
                             <label>지속시간 (ms) <input id="effect-duration" type="number" min="0" max="2000" step="20" value="120"></label>
                             <label>강도 (%) <input id="effect-strength" type="number" min="0" max="200" step="10" value="100"></label>
                         </div>

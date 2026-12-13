@@ -1,4 +1,4 @@
-"""Experimental known-lyrics alignment for clips <=60 seconds; no audio upload."""
+"""Experimental known-lyrics alignment for local videos; no audio upload."""
 import json
 import subprocess
 import time
@@ -105,7 +105,7 @@ def chunked_emissions(audio, infer):
     return np.concatenate(parts, axis=0)
 
 
-def align_video(video: Path, lyrics: str):
+def align_video(video: Path, lyrics: str, *, max_seconds=60.05, progress=None, read_audio=subprocess.check_output):
     """Run the validated music alignment pipeline for an uploaded local clip."""
     import torch
     from huggingface_hub import hf_hub_download
@@ -116,23 +116,33 @@ def align_video(video: Path, lyrics: str):
         raise ValueError('가사를 입력해 주세요.')
     if not torch.cuda.is_available():
         raise RuntimeError('CUDA unavailable: check the GPU PyTorch installation.')
+    if progress:
+        progress('음원 추출', .1)
     print('1. Audio extraction (local FFmpeg)', flush=True)
-    raw = subprocess.run(['ffmpeg', '-hide_banner', '-loglevel', 'error', '-i', str(video), '-map', '0:a:0', '-vn', '-t', '61', '-ac', '1', '-ar', '16000', '-f', 'f32le', 'pipe:1'], check=True, stdout=subprocess.PIPE).stdout
+    raw = read_audio(['ffmpeg', '-hide_banner', '-loglevel', 'error', '-i', str(video), '-map', '0:a:0', '-vn', '-t', str(int(max_seconds) + 1), '-ac', '1', '-ar', '16000', '-f', 'f32le', 'pipe:1'])
     audio = np.frombuffer(raw, dtype='<f4').copy()
     duration = len(audio) / 16000
-    if not 0 < duration <= 60.05:
-        raise ValueError(f'60초 이하 영상만 지원합니다. (음원: {duration:.2f}초)')
+    if not 0 < duration <= max_seconds:
+        raise ValueError(f'{int(max_seconds)}초 이하 영상만 지원합니다. (음원: {duration:.2f}초)')
+    if progress:
+        progress('싱크 모델 준비', .2)
     print(f'2. Load music model ({duration:.2f}s)', flush=True)
     CACHE.mkdir(parents=True, exist_ok=True)
     opts = {'cache_dir': str(CACHE), 'revision': REVISION}
     vocab = json.loads(Path(hf_hub_download(MODEL_ID, 'vocab.json', **opts)).read_text(encoding='utf-8'))
     target, records = build_target(lyrics, vocab)
     if not any('target_start' in r for r in records):
-        raise ValueError('No supported lyrics.')
+        raise ValueError('정렬할 수 있는 가사 문자가 없습니다.' if max_seconds > 60.05 else 'No supported lyrics.')
     extractor = AutoFeatureExtractor.from_pretrained(MODEL_ID, **opts)
     model = Wav2Vec2BertForCTC.from_pretrained(MODEL_ID, use_safetensors=True, **opts).eval().to('cuda')
     print(f'3. Music inference on {torch.cuda.get_device_name(0)}', flush=True)
+    window = 0
+    windows = 1 if duration <= 30 else (len(audio) + 24*16000 - 1) // (24*16000)
     def infer(samples):
+        nonlocal window
+        if progress:
+            progress(f'전체 싱크 분석 · 음원 {window+1}/{windows}', .3 + .6*window/windows)
+            window += 1
         inputs = extractor(samples, sampling_rate=16000, return_tensors='pt')
         with torch.inference_mode():
             logits = model(**{k: v.to('cuda') for k, v in inputs.items()}).logits[0]
@@ -146,7 +156,11 @@ def align_video(video: Path, lyrics: str):
         logp = chunked_emissions(audio, infer)
     del model
     torch.cuda.empty_cache()
+    if progress:
+        progress('전체 가사 시간 정렬', .9)
     print(f'4. CTC forced alignment: {len(logp)} frames / {len(target)} tokens', flush=True)
+    if max_seconds > 60.05 and len(logp) * (2 * len(target) + 1) > 256 * 1024**2:
+        raise ValueError('영상 길이와 가사량이 정렬 메모리 한도를 초과합니다.')
     spans = ctc_align(logp, target, blank=vocab['<blank>'])
     for r in records:
         if 'target_start' not in r:
