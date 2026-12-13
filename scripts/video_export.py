@@ -48,14 +48,17 @@ def validate_scene(scene,duration):
     if count>12000: raise ValueError('자막 글자 수가 너무 많습니다.')
 
 
-def export_video(source:Path,output:Path,scene,base_url,folder:Path, *, clip=None):
+def export_video(source:Path,output:Path,scene,base_url,folder:Path, *, clip=None, longform=None):
     from playwright.sync_api import sync_playwright
     inputs = []
     filters = '[0:v]'
     audio = ['-c:a', 'copy']
     if clip is None:
-        width,height,fps,duration=inspect_video(source)
-        validate_scene(scene,duration)
+        if longform:
+            width,height,fps,duration=inspect_video(source, max_seconds=20*60)
+        else:
+            width,height,fps,duration=inspect_video(source)
+            validate_scene(scene,duration)
     else:
         width, height, fps, duration = 1080, 1920, Fraction(30), clip['sync']['duration']
         start = clip['start']
@@ -75,7 +78,8 @@ def export_video(source:Path,output:Path,scene,base_url,folder:Path, *, clip=Non
     rate=f'{fps.numerator}/{fps.denominator}'
     command=['ffmpeg','-hide_banner','-loglevel','error','-y','-threads','2',*inputs,'-i',str(source),'-f','image2pipe','-framerate',rate,'-vcodec','png','-i','pipe:0','-filter_complex_threads','2','-filter_complex',filters+'[1:v]overlay=0:0:format=auto:shortest=0,pad=ceil(iw/2)*2:ceil(ih/2)*2,format=yuv420p[v]','-map','[v]','-map','0:a:0' if clip else '0:a?','-c:v','libx264','-preset','veryfast','-crf','18','-threads','2',*audio,'-t',str(duration),'-movflags','+faststart',str(output)]
     log_path=folder/'ffmpeg-export.log'
-    check_cancel = clip.get('check_cancel') if clip else None
+    render = clip or longform
+    check_cancel = render.get('check_cancel') if render else None
     with sync_playwright() as p:
         try:
             executable=os.environ.get('LYRICS_CHROME_PATH')
@@ -94,11 +98,11 @@ def export_video(source:Path,output:Path,scene,base_url,folder:Path, *, clip=Non
             html=re.sub(r'<script\b[^>]*src="/static/[^>]*></script>','',html)
             html=re.sub(r'<link\b[^>]*href="/static/[^>]*>','',html)
             page.set_content(html,wait_until='load')
-            page.evaluate('window.__exportRender = true')
+            page.evaluate('([longform,w,h]) => { window.__exportRender = true; window.__longform = longform; window.__renderDimensions = [w,h]; }', [bool(longform),width,height])
             page.add_style_tag(content=(static/'style.css').read_text(encoding='utf-8'))
             page.add_script_tag(content=(static/'script.js').read_text(encoding='utf-8'))
             page.add_script_tag(content=(static/'batch.js').read_text(encoding='utf-8'))
-            if clip:
+            if render:
                 scene = page.evaluate('''async ([data, fields, title, edited, layout]) => {
                     for (const id of styleIds) {
                         if (typeof fields[id] === "string") byId(id).value = fields[id];
@@ -117,7 +121,7 @@ def export_video(source:Path,output:Path,scene,base_url,folder:Path, *, clip=Non
                         document.body.append(image);
                     }
                     return {fields, pages:edited || collectPages(), visible:true};
-                }''', [clip['sync'], scene['fields'], clip['title'], clip.get('pages'), clip.get('layout', {})])
+                }''', [render['sync'], scene['fields'], render.get('title'), render.get('pages'), render.get('layout', {})])
                 validate_scene(scene, duration)
             page.evaluate('([scene,w,h]) => window.prepareExport(scene,w,h)',[scene,width,height])
             if check_cancel:
@@ -135,11 +139,11 @@ def export_video(source:Path,output:Path,scene,base_url,folder:Path, *, clip=Non
                             png=page.screenshot(omit_background=True,animations='disabled',timeout=30000)
                             previous=signature
                         process.stdin.write(png)
-                        if clip and clip.get('report') and i % 5 == 0:
-                            clip['report']('자막 합성 · MP4 인코딩', .05 + .93*(i+1)/frames)
+                        if render and render.get('report') and i % 5 == 0:
+                            render['report']('자막 합성 · MP4 인코딩', .05 + .93*(i+1)/frames)
                         if i%max(1,round(float(fps)*5))==0: print(f'MP4 export: {i}/{frames} frames',flush=True)
-                    if clip and clip.get('report'):
-                        clip['report']('MP4 마무리', .99)
+                    if render and render.get('report'):
+                        render['report']('MP4 마무리', .99)
                     process.stdin.close()
                     while process.poll() is None:
                         if check_cancel:

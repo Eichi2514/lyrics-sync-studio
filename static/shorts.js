@@ -2,11 +2,17 @@
 (() => {
     const byId = id => document.getElementById(id);
     const video = byId("longform-video");
+    // Keep the original player and its metadata independent of generated clips.
+    const liveFrame = byId("live-preview");
+    let previewRequest = 0, templatePromise;
     const titleImage = byId("shorts-title-image");
     const lyrics = byId("longform-lyrics");
     const edits = new Map();
     const cropEdits = new Map();
     const micros = t => Math.round(t * 1e6);
+    const cropTravel = () => Math.max(0, video.videoWidth - video.videoHeight*9/16);
+    const cropPixels = x => (x*cropTravel()).toFixed(1);
+
     function cropFor(index, part) {
         const lo = micros(part.start), hi = micros(part.end);
         const saved = cropEdits.get(index);
@@ -28,17 +34,142 @@
     const editAll = byId("edit-all-shorts");
     editAll.onclick = () => openEditor(null);
     let rendering = null;
+    let longformOutput = null, longformDraft = null;
+    const LONGFORM = -1;
+    const includeLongform = byId("include-longform"), generateLongform = byId("generate-longform");
+    let selectedPreview = null, lastResult = null;
+    const originalButton = byId("preview-original"), completedButton = byId("preview-completed");
+    const resultFor = index => index === LONGFORM ? longformOutput : outputs.get(index);
+    const resultLabel = index => index === LONGFORM ? "롱폼" : "숏츠 " + String(index+1).padStart(2,"0");
+    const originalReady = () => !!videoFile && Number.isFinite(video.duration) && video.videoWidth > 0 && video.videoHeight > 0;
+    const firstResult = () => longformOutput ? LONGFORM : [...outputs.keys()].sort((a,b)=>a-b)[0] ?? null;
+    function pausePreview() {
+        video.pause();
+        liveFrame.contentWindow?.pauseClipPreview?.();
+        preview = null;
+    }
+    function showPreviewMetadata(player) {
+        if (!player.videoWidth || !player.videoHeight || !Number.isFinite(player.duration)) return;
+        byId("longform-format").textContent = `${player.videoWidth} × ${player.videoHeight}`;
+        byId("longform-duration").textContent = clock(player.duration * 1000);
+        byId("longform-stage").style.setProperty("--video-ratio", String(player.videoWidth / player.videoHeight));
+    }
+    function refreshResultButtons() {
+        editAll.hidden = !outputs.size;
+        saveAll.hidden = byId("jump-results").hidden = !outputs.size && !longformOutput;
+        originalButton.disabled = !originalReady();
+        completedButton.disabled = !outputs.size && !longformOutput;
+        originalButton.setAttribute("aria-pressed", String(selectedPreview === null));
+        completedButton.setAttribute("aria-pressed", String(selectedPreview !== null));
+        for (const [index, entry] of [...outputs, ...(longformOutput ? [[LONGFORM,longformOutput]] : [])]) {
+            entry.previewButton.setAttribute("aria-pressed", String(index === selectedPreview));
+        }
+    }
+    function editorTemplate(longform) {
+        templatePromise ??= fetch("/static/index.html").then(async response => {
+            if (!response.ok) throw await responseError(response);
+            return response.text();
+        }).catch(error => { templatePromise = null; throw error; });
+        return templatePromise.then(html => {
+            const template = new DOMParser().parseFromString(html, "text/html");
+            template.querySelectorAll("script").forEach(s => s.remove());
+            const mode = template.createElement("script");
+            mode.textContent = "window.__shortsEditor=true;window.__longform=" + longform + ";";
+            template.head.append(mode);
+            for (const name of ["script", "scene-editor", "shorts-editor"]) {
+                const script = template.createElement("script");
+                script.src = "/static/" + name + ".js?v=modes2";
+                script.defer = true;
+                template.head.append(script);
+            }
+            return "<!doctype html>" + template.documentElement.outerHTML;
+        });
+    }
+    function longformItem() {
+        return {index:LONGFORM, data:{lyrics_text:analysis.alignment_text, chars:analysis.chars, duration:analysis.source_duration ?? video.duration},
+            fields:longformOutput.fields, part:{start:0,end:analysis.source_duration ?? video.duration}, draft:longformDraft};
+    }
+    function editorInput(index) {
+        const longform = index === LONGFORM;
+        return {...(longform ? longformItem() : editorItem(index)), videoUrl, titleUrl:longform ? null : titleUrl,
+            longform, dimensions:[video.videoWidth,video.videoHeight], ratio:video.videoWidth/video.videoHeight};
+    }
+    async function selectPreview(index = null, manual = false, keepTime = false) {
+        const entry = index === null ? null : resultFor(index);
+        if (index !== null && !entry) return;
+        if (manual && rendering) rendering.previewChanged = true;
+        const position = keepTime && selectedPreview === index ? liveFrame.contentWindow?.clipPreviewTime?.() ?? 0 : 0;
+        pausePreview();
+        const request = ++previewRequest;
+        liveFrame.onload = null;
+        liveFrame.removeAttribute("srcdoc");
+        selectedPreview = index;
+        const stage = byId("longform-stage");
+        stage.hidden = !!entry;
+        liveFrame.hidden = !entry;
+        if (entry) {
+            lastResult = index;
+            byId("longform-format").textContent = index === LONGFORM ? `${video.videoWidth} × ${video.videoHeight}` : "1080 × 1920";
+            byId("longform-duration").textContent = clock((index === LONGFORM ? analysis.source_duration ?? video.duration : entry.part.end-entry.part.start)*1000);
+            byId("longform-name").textContent = resultLabel(index) + " · 실시간 미리보기";
+            try {
+                const html = await editorTemplate(index === LONGFORM);
+                if (request !== previewRequest) return;
+                liveFrame.onload = () => {
+                    if (request !== previewRequest || typeof liveFrame.contentWindow?.editShort !== "function") return;
+                    try { liveFrame.contentWindow.editShort(structuredClone({...editorInput(index), previewOnly:true, initialTime:position}), () => {}); }
+                    catch (error) { status("render-status", "미리보기 오류 · " + error.message, true); }
+                };
+                liveFrame.srcdoc = html;
+            } catch (error) { if (request === previewRequest) status("render-status", error.message, true); }
+        } else {
+            video.hidden = !originalReady();
+            byId("longform-placeholder").hidden = !video.hidden;
+            byId("longform-name").textContent = videoFile?.name ?? "선택된 영상 없음";
+            if (originalReady()) showPreviewMetadata(video);
+        }
+        refreshResultButtons();
+    }
+    originalButton.onclick = () => selectPreview(null, true);
+    completedButton.onclick = () => selectPreview(resultFor(lastResult) ? lastResult : firstResult(), true);
+    function resultPreviewButton(index) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = "미리보기";
+        button.setAttribute("aria-label", resultLabel(index) + " 미리보기");
+        button.setAttribute("aria-pressed", "false");
+        button.onclick = () => {
+            selectPreview(index, true);
+            byId("longform-preview-drop").scrollIntoView({block:"nearest"});
+        };
+        return button;
+    }
+    function resetLongform() {
+        if (longformOutput) {
+            if (selectedPreview === LONGFORM) selectPreview(null);
+            longformOutput.card.remove();
+            longformOutput = null;
+            if (lastResult === LONGFORM) lastResult = null;
+        }
+        refreshResultButtons();
+    }
+    function showLongform(fields) {
+        resetLongform();
+        longformOutput = makeResult(LONGFORM, {fields});
+        refreshResultButtons();
+    }
     function release(token) {
         if (token) navigator.sendBeacon("/api/shorts/release", new URLSearchParams({token}));
     }
     function resetOutput(index) {
         const entry = outputs.get(index);
         if (entry) {
+            if (selectedPreview === index) selectPreview(null);
             entry.card.remove();
-            URL.revokeObjectURL(entry.url);
             outputs.delete(index);
+            if (lastResult === index) lastResult = null;
         }
-        editAll.hidden = saveAll.hidden = byId("jump-results").hidden = !outputs.size;
+        refreshResultButtons();
     }
     function resetOutputs() {
         for (const index of outputs.keys()) resetOutput(index);
@@ -50,21 +181,32 @@
             <label>시작(초) <input type="number" min="0" step="0.001" required></label>
             <label>끝(초) <input type="number" min="0" step="0.001" required></label>
             <label><input type="checkbox" checked> 자동 크롭</label>
-            <label>왼쪽 <input type="range" min="0" max="100" value="50" disabled> 오른쪽</label>
+            <label>크롭 왼쪽 (px) <input type="range" min="0" max="${cropTravel()}" step="any" disabled><output></output></label>
             <button type="button">이 구간 생성</button>`;
         const [start, end, auto, crop] = controls.querySelectorAll("input");
         start.value = part.start;
         end.value = part.end;
         auto.checked = part.position == null;
-        crop.value = part.position ?? 50;
+        crop.value = (part.position ?? 50)/100*cropTravel();
+        const cropLabel = controls.querySelector("output");
+        cropLabel.textContent = cropPixels((part.position ?? 50)/100) + " px";
         crop.disabled = auto.checked;
         controls.oninput = event => {
-            if (event.target === auto || event.target === crop) cropEdits.delete(index);
-            resetOutput(index);
+            if (rendering?.exporting) return;
+            const cropOnly = event.target === auto || event.target === crop;
+            if (cropOnly) cropEdits.delete(index);
+            else resetOutput(index);
             part.start = start.valueAsNumber;
             part.end = end.valueAsNumber;
             crop.disabled = auto.checked;
-            part.position = auto.checked ? null : crop.value;
+            part.position = auto.checked ? null : (cropTravel() ? crop.valueAsNumber/cropTravel()*100 : 50);
+            cropLabel.textContent = cropPixels((part.position ?? 50)/100) + " px";
+            if (cropOnly && outputs.has(index)) {
+                const entry = outputs.get(index);
+                entry.part.position = part.position;
+                entry.crop = cropFor(index, entry.part);
+                if (selectedPreview === index) selectPreview(index, true, true);
+            }
             const span = item.querySelector("summary span");
             span.textContent = [start.value + " ~ " + end.value + "초", (part.end-part.start).toFixed(3) + "초",
                 ...part.warnings.filter(w => w !== "60초 초과"), part.end-part.start > 60 ? "60초 초과" : ""].filter(Boolean).join(" · ");
@@ -82,7 +224,7 @@
     });
 
     function editorItem(index) {
-        const {part, fields, layout} = outputs.get(index);
+        const {part, fields, layout, fades} = outputs.get(index);
         const crop = cropFor(index, part);
         const original = analysis.lyrics_text.split(/\r\n?|\n/);
         const indices = new Map(part.line_indices.map((line, n) => [line,n]));
@@ -92,52 +234,48 @@
             chars:analysis.chars.filter(c => indices.has(c.line_index) && c.start != null)
                 .map(c => ({...c,line_index:indices.get(c.line_index),start:c.start-part.start,end:c.end-part.start}))
         };
-        return {index, data, fields, crop, part, layout, draft:edits.get(index)};
+        return {index, data, fields, crop, part, layout, fades, draft:edits.get(index)};
     }
 
     async function openEditor(index) {
-        const bulk = index === null;
-        if (dialog.open || (bulk ? rendering || !outputs.size : !outputs.has(index))) return;
-        const items = (bulk ? [...outputs.keys()].sort((a,b)=>a-b) : [index]).map(editorItem);
-        for (const item of items) outputs.get(item.index).card.querySelector("video").pause();
-        byId("clip-heading").textContent = bulk ? "숏츠 일괄 수정" : "숏츠 " + (index+1) + " · 자막 및 장면 크롭";
+        const bulk = index === null, longform = index === LONGFORM;
+        if (dialog.open || rendering || (longform ? !longformOutput : bulk ? !outputs.size : !outputs.has(index))) return;
+        const items = longform ? [longformItem()] : (bulk ? [...outputs.keys()].sort((a,b)=>a-b) : [index]).map(editorItem);
+        pausePreview();
+        byId("clip-heading").textContent = longform ? "롱폼 · 자막 수정" : bulk ? "숏츠 일괄 수정" : "숏츠 " + (index+1) + " · 자막 및 장면 크롭";
         byId("close-editor").textContent = bulk ? "취소" : "닫기";
+        dialog.classList.toggle("wide-lyrics", !bulk);
         dialog.showModal();
         try {
-            // Reuse the editor markup and rendering functions in a separate document per clip.
-            const response = await fetch("/static/index.html");
-            if (!response.ok) throw await responseError(response);
+            const html = await editorTemplate(longform);
             if (!dialog.open) return;
-            const template = new DOMParser().parseFromString(await response.text(), "text/html");
-            template.querySelectorAll("script").forEach(s => s.remove());
-            const mode = template.createElement("script");
-            mode.textContent = "window.__shortsEditor=true;";
-            template.head.append(mode);
-            for (const name of ["project-config", "script", "scene-editor", "shorts-editor"]) {
-                const script = template.createElement("script");
-                script.src = "/static/" + name + ".js?v=shorts6";
-                script.defer = true;
-                template.head.append(script);
-            }
             frame.onload = () => {
                 try {
-                    const input = {...items[0], videoUrl, titleUrl, batch:bulk ? items : null};
-                    if (!bulk) {
+                    const input = {...items[0], videoUrl, titleUrl:longform ? null : titleUrl,
+                        longform, dimensions:[video.videoWidth,video.videoHeight], ratio:video.videoWidth/video.videoHeight, batch:bulk ? items : null};
+                    if (!bulk && !longform) {
                         const {start,end} = input.part;
                         input.frames = [micros(start), ...analysis.framing.frames.filter(t => t > micros(start) && t < micros(end))];
                         // Keep the true source PTS for the clipped first frame.
                         input.firstFrame = analysis.framing.frames.findLast(t => t <= micros(start)) ?? micros(start);
                     }
                     frame.contentWindow.editShort(structuredClone(input), result => {
-                        if (bulk) {
-                            const targets = new Map();
+                        if (longform) {
+                            longformDraft = structuredClone(result);
+                            dialog.close();
+                            longformOutput.fields = {...longformDraft.fields};
+                            selectPreview(LONGFORM, true, true);
+                            status("render-status", "롱폼 수정 반영 완료 · MP4 저장 시 인코딩합니다.");
+                        } else if (bulk) {
                             for (const {index:i, draft} of structuredClone(result)) {
                                 const output = outputs.get(i);
                                 edits.set(i, draft);
-                                targets.set(i, {part:output.part, fades:output.fades});
+                                output.fields = {...draft.fields};
+                                output.layout = {...layout, ...draft.layout};
                             }
                             dialog.close();
-                            generateClips(null, targets);
+                            selectPreview(outputs.has(selectedPreview) ? selectedPreview : items[0].index, true, true);
+                            status("render-status", "일괄 수정 반영 완료 · MP4 저장 시 인코딩합니다.");
                         } else {
                             const draft = structuredClone(result);
                             if (draft.crop) {
@@ -147,7 +285,9 @@
                             draft.layout = edits.get(index)?.layout;
                             edits.set(index, draft);
                             dialog.close();
-                            generateClips(index);
+                            outputs.get(index).fields = {...draft.fields};
+                            selectPreview(index, true, true);
+                            status("render-status", "숏츠 수정 반영 완료 · MP4 저장 시 인코딩합니다.");
                         }
                     });
                 } catch (e) {
@@ -155,40 +295,60 @@
                     status("render-status", "자막 편집기 오류 · " + e.message, true);
                 }
             };
-            frame.srcdoc = "<!doctype html>" + template.documentElement.outerHTML;
+            frame.srcdoc = html;
         } catch (e) {
             dialog.close();
             status("render-status", e.message, true);
         }
     }
 
-    function showResult(index, blob, settings) {
-        resetOutput(index);
+    function makeResult(index, settings) {
         const card = document.createElement("section");
         card.className = "shorts-result";
-        const url = URL.createObjectURL(blob);
-        const player = document.createElement("video");
-        player.controls = true;
-        player.preload = "metadata";
-        player.src = url;
-        const link = document.createElement("a");
-        link.textContent = "숏츠 " + (index+1) + " · MP4 저장";
-        link.download = "shorts-" + String(index+1).padStart(2,"0") + ".mp4";
-        link.href = url;
+        const label = document.createElement("strong");
+        label.textContent = resultLabel(index);
+        const previewButton = resultPreviewButton(index);
+        const save = document.createElement("button");
+        save.type = "button";
+        save.textContent = "MP4 저장";
+        save.setAttribute("aria-label", resultLabel(index) + " MP4 저장");
+        save.onclick = () => saveResults([index]);
         const edit = document.createElement("button");
-        edit.textContent = "자막·크롭 수정";
+        edit.textContent = index === LONGFORM ? "자막 수정" : "자막·크롭 수정";
         edit.onclick = () => openEditor(index);
-        const retry = document.createElement("button");
-        retry.textContent = "개별 재생성";
-        retry.onclick = () => generateClips(index);
+        const actions = document.createElement("div");
+        actions.className = "result-actions";
+        actions.append(previewButton, edit, save);
+        card.append(label, actions);
         card.style.order = index;
-        card.append(player, link, edit, retry);
-        byId("shorts-results").append(card);
-        outputs.set(index, {card, url, blob, link, ...settings});
-        editAll.hidden = saveAll.hidden = false;
-        byId("jump-results").hidden = false;
+        byId(index === LONGFORM ? "longform-result" : "shorts-results").append(card);
+        return {card, save, edit, ...settings, previewButton};
     }
-
+    function showResult(index, settings) {
+        resetOutput(index);
+        outputs.set(index, makeResult(index, settings));
+        refreshResultButtons();
+    }
+    function prepareResult(job, i) {
+        if (i === LONGFORM) {
+            showLongform({"base-size":"57.6", "base-bottom":"10.8", "base-left":"19.2", ...longformDraft?.fields});
+            return;
+        }
+        const part = analysis.segments[i];
+        if (!Number.isFinite(part.start) || !Number.isFinite(part.end) || part.start < 0 || part.end > (analysis.source_duration ?? video.duration)+.0005 || part.start >= part.end)
+            throw new Error("가사 정렬과 시작·끝 시간을 확인해 주세요.");
+        if (part.end-part.start > 60.00001) throw new Error("60초 초과 · 구간을 조정해 주세요.");
+        if (part.start > part.first || part.end < part.last) throw new Error("구간 안에 첫 글자와 마지막 글자가 모두 포함되어야 합니다.");
+        const records = analysis.chars.filter(c => part.line_indices.includes(c.line_index) && c.start != null);
+        if (new Set(records.map(c=>c.line_index)).size !== part.line_indices.length || !records.length)
+            throw new Error("시간을 찾지 못한 가사 줄이 있습니다. 가사를 확인해 주세요.");
+        if (records.some(c=>c.start<part.start || c.end>part.end))
+            throw new Error("문자 시간이 선택 구간을 벗어났습니다.");
+        const fades = {in:byId("fade-in").value, out:byId("fade-out").value};
+        if (+fades.in > part.first-part.start+1e-6 || +fades.out > part.end-part.last+1e-6)
+            throw new Error("발음과 페이드가 겹칩니다. 구간 경계와 페이드 시간을 확인해 주세요.");
+        showResult(i, {fields:{...edits.get(i)?.fields}, crop:cropFor(i,part), layout:{...job.layout,...edits.get(i)?.layout}, fades, part:{...part}});
+    }
     function clock(ms) {
         const seconds = Math.floor(ms / 1000);
         return Math.floor(seconds/60) + ":" + String(seconds%60).padStart(2, "0");
@@ -208,7 +368,7 @@
         else meter.removeAttribute("value");
         byId("progress-percent").textContent = Math.floor(ratio*100) + "%";
         byId("progress-stage").textContent = job.stage;
-        byId("progress-count").textContent = (current != null ? "숏츠 " + (current+1) + "번 · " : "")
+        byId("progress-count").textContent = (current === LONGFORM ? "롱폼 · " : current != null ? "숏츠 " + (current+1) + "번 · " : "")
             + "완료 " + job.completed.size + " / " + (distinct || job.planned) + "개"
             + (total > distinct ? " · 재생성 " + (total-distinct) + "건 포함" : "");
         const work = job.done + job.fraction;
@@ -243,9 +403,10 @@
 
     async function ensurePlan(job, reconnect = false) {
         const lead = byId("lead").value, tail = byId("tail").value;
-        const timing = {lead, tail, fade_in:byId("fade-in").value, fade_out:byId("fade-out").value};
+        const timing = job.longOnly ? (analysis?.padding ? JSON.parse(analysis.padding) : {lead:.5,tail:.5,fade_in:.5,fade_out:.5}) :
+            {lead, tail, fade_in:byId("fade-in").value, fade_out:byId("fade-out").value};
         const key = JSON.stringify(timing);
-        const reuse = analysis && !job.force && !reconnect;
+        const reuse = analysis && !job.force && !reconnect && (job.longOnly || analysis.framing);
         if (reuse && analysis.padding === key) return;
         if (reuse) {
             const response = await fetch("/api/shorts/plan", {method:"POST", signal:job.controller.signal,
@@ -266,7 +427,7 @@
             for (const [name,value] of Object.entries(timing)) form.append(name,value);
             job.request = form;
             const response = await fetch("/api/shorts/analyze", {method:"POST",
-                headers:{"X-Keep-Source":"1","X-Analysis-ID":job.id}, body:form, signal:job.controller.signal});
+                headers:{"X-Keep-Source":"1","X-Analysis-ID":job.id, "X-Skip-Framing":job.longOnly && !analysis?.framing ? "1" : "0"}, body:form, signal:job.controller.signal});
             if (!response.ok) throw await responseError(response);
             const data = await response.json();
             if (version !== revision || job.controller.signal.aborted) {
@@ -291,22 +452,39 @@
         renderPlan();
     }
 
-    function savedFields() {
-        if (!window.LYRICS_STORAGE_ENABLED) return {};
-        try { return JSON.parse(localStorage.getItem("lyrics-sync-studio:settings:v2"))?.fields || {}; }
-        catch { return {}; }
+    async function renderLongform(job, retry = true) {
+        // Share typeface/animation/emphasis, never the shorts placement.
+        const fields = {...longformOutput.fields};
+        delete fields["base-x"];
+        const form = new FormData();
+        form.append("token", analysis.source);
+        form.append("fields", JSON.stringify(fields));
+        if (longformDraft) form.append("edit", JSON.stringify({origin:0, pages:longformDraft.pages}));
+        job.request = form;
+        const response = await fetch("/api/longform/render", {method:"POST", body:form,
+            headers:{"X-Analysis-ID":job.id}, signal:job.controller.signal});
+        if (response.status === 410 && retry) {
+            await ensurePlan(job, true);
+            return renderLongform(job, false);
+        }
+        if (!response.ok) throw await responseError(response);
+        const blob = await response.blob();
+        job.controller.signal.throwIfAborted();
+        if (!blob.size) throw new Error("생성된 영상이 비어 있습니다.");
+        return blob;
     }
 
     async function renderOne(job, i, retry = true) {
-        const target = job.targets?.get(i);
-        const part = target?.part ?? analysis.segments[i];
+        if (i === LONGFORM) return renderLongform(job, retry);
+        const target = outputs.get(i);
+        const part = target.part;
         if (!Number.isFinite(part.start) || !Number.isFinite(part.end) || part.start >= part.end)
             throw new Error("가사 정렬과 시작·끝 시간을 확인해 주세요.");
         if (part.end - part.start > 60.00001) throw new Error("60초 초과 · 구간을 조정해 주세요.");
         const draft = edits.get(i);
-        const fields = {...savedFields(), ...draft?.fields};
-        const clipLayout = {...job.layout, ...draft?.layout};
-        const fades = target?.fades ?? {in:byId("fade-in").value, out:byId("fade-out").value};
+        const fields = target.fields;
+        const clipLayout = target.layout;
+        const fades = target.fades;
         const form = new FormData();
         form.append("token", analysis.source);
         form.append("index", i);
@@ -335,7 +513,7 @@
         const blob = await response.blob();
         job.controller.signal.throwIfAborted();
         if (!blob.size) throw new Error("생성된 영상이 비어 있습니다.");
-        if (job.version === revision) showResult(i, blob, {fields, crop, layout:clipLayout, fades, part:{...part}});
+        return blob;
     }
 
     function cancelGeneration(leaving = false) {
@@ -354,28 +532,29 @@
 
     generate.onclick = () => rendering ? cancelGeneration() : generateClips();
     forceSync.onclick = () => generateClips(undefined, null, true);
+    generateLongform.onclick = () => generateClips(LONGFORM);
     async function generateClips(only, targets = null, force = false) {
         if (rendering) {
-            if (rendering.controller.signal.aborted) return;
+            if (rendering.controller.signal.aborted || rendering.longOnly || rendering.exporting) return;
             if (only != null && !rendering.queue.slice(rendering.done+1).includes(only)) {
                 rendering.queue.push(only);
                 updateProgress(rendering);
             }
             return;
         }
-        if (!videoFile || video.hidden || !lyrics.value.trim()) return status("render-status", "영상과 가사를 등록해 주세요.", true);
+        if (!originalReady() || !lyrics.value.trim()) return status("render-status", "영상과 가사를 등록해 주세요.", true);
         if (videoFile.size > 8 * 1024 ** 3) return status("render-status", "영상 용량이 8GB를 초과했습니다.", true);
         if (video.duration > 1200) return status("render-status", "영상 길이가 20분을 초과했습니다.", true);
         if (Array.from(lyrics.value).length > 5000) return status("render-status", "가사가 5,000자를 초과했습니다.", true);
-        if (!targets) for (const id of ["lead","tail","fade-in","fade-out"]) {
+        if (!targets && only !== LONGFORM) for (const id of ["lead","tail","fade-in","fade-out"]) {
             if (!byId(id).reportValidity()) return;
         }
-        const job = rendering = {controller:new AbortController(), force, targets, layout:{...layout}, id:crypto.getRandomValues(new Uint32Array(4)).join("-"), version:revision, start:performance.now(), queue:[], done:0,
-            completed:new Set(), planned:only == null ? splitLyrics(lyrics.value).length : 1, fraction:0,
-            analyzing:force || !analysis, stage:force ? "전체 싱크 재분석" : analysis ? "구간 준비" : "저장된 싱크 확인"};
+        const job = rendering = {controller:new AbortController(), force, targets, longOnly:only === LONGFORM, layout:{...layout}, id:crypto.getRandomValues(new Uint32Array(4)).join("-"), version:revision, start:performance.now(), queue:[], done:0,
+            completed:new Set(), planned:only == null ? splitLyrics(lyrics.value).length + (!targets && includeLongform.checked ? 1 : 0) : 1, fraction:0,
+            analyzing:force || !analysis || (only !== LONGFORM && !analysis.framing), stage:force ? "전체 싱크 재분석" : analysis ? "구간 준비" : "저장된 싱크 확인"};
         const errors = [];
         let count = 0;
-        const locked = document.querySelectorAll("#longform-file, #shorts-title-file, #longform-lyrics, #shorts-title-clear, #lead, #tail, #fade-in, #fade-out");
+        const locked = document.querySelectorAll("#longform-file, #shorts-title-file, #longform-lyrics, #shorts-title-clear, #lead, #tail, #fade-in, #fade-out, #include-longform, #generate-longform, #open-title, #download-shorts");
         locked.forEach(el => el.disabled = true);
         forceSync.disabled = editAll.disabled = true;
         generate.classList.add("busy");
@@ -391,24 +570,27 @@
             job.request = null;
             job.fraction = 0;
             if (targets) job.queue.push(...targets.keys());
-            else analysis.segments.forEach((part,i) => {
-                if (part.status !== "excluded" && (only == null || only === i)) job.queue.push(i);
-            });
+            else {
+                if (only !== LONGFORM) analysis.segments.forEach((part,i) => {
+                    if (part.status !== "excluded" && (only == null || only === i)) job.queue.push(i);
+                });
+                if (only === LONGFORM || (only == null && includeLongform.checked)) job.queue.push(LONGFORM);
+            }
             if (!job.queue.length) throw new Error("생성할 가사 구간이 없습니다.");
             job.startedClips = performance.now();
             while (!job.controller.signal.aborted && job.done < job.queue.length && job.version === revision) {
                 const i = job.queue[job.done];
-                job.stage = "화면 구도 계산";
+                job.stage = i === LONGFORM ? "롱폼 자막 준비" : "숏츠 미리보기 준비";
                 updateProgress(job);
                 const controls = byId("shorts-list").children[i]?.querySelector(".shorts-controls");
                 if (controls) controls.inert = true;
                 try {
-                    await renderOne(job, i);
+                    prepareResult(job, i);
                     count++;
                     job.completed.add(i);
                 } catch (error) {
                     if (job.controller.signal.aborted) break;
-                    errors.push("숏츠 " + (i+1) + " · " + error.message);
+                    errors.push((i === LONGFORM ? "롱폼" : "숏츠 " + (i+1)) + " · " + error.message);
                     status("render-status", errors.join(" / "), true);
                 } finally {
                     if (controls) controls.inert = false;
@@ -429,37 +611,91 @@
             generate.classList.remove("busy");
             generate.textContent = "숏츠 자동 생성";
             byId("shorts-progress").hidden = true;
+            // Prefer the newly completed longform, then the first completed short.
+            // Do not override a preview the user explicitly selected during generation.
+            if (!job.previewChanged && job.completed.size) {
+                const target = job.completed.has(LONGFORM) ? LONGFORM : job.completed.has(selectedPreview) ? selectedPreview : [...job.completed].sort((a,b)=>a-b)[0];
+                selectPreview(target);
+            }
             const extra = count - job.completed.size;
             const cancelled = job.controller.signal.aborted;
             if (!acknowledged) errors.push("서버의 중단 여부를 확인하지 못했습니다.");
-            const summary = (cancelled ? "작업 취소 · " : "") + job.completed.size + "개 생성 완료" + (extra ? " · 재생성 " + extra + "건" : "")
+            const summary = (cancelled ? "작업 취소 · " : "") + job.completed.size + "개 미리보기 준비 완료" + (extra ? " · 재생성 " + extra + "건" : "")
                 + " · 경과 " + clock(performance.now()-job.start);
             status("render-status", [summary, ...errors].join(" / "), errors.length > 0);
         }
     }
 
-    byId("jump-results").onclick = () => byId("shorts-results").scrollIntoView({block:"start"});
-    saveAll.onclick = async () => {
-        if (!window.showDirectoryPicker) {
-            for (const {link} of outputs.values()) link.click();
-            return;
+    byId("jump-results").onclick = () => byId(longformOutput ? "longform-result" : "shorts-results").scrollIntoView({block:"start"});
+    function downloadBlob(blob, name) {
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url; link.download = name;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
+    }
+    let choosingFolder = false;
+    async function saveResults(indices, bulk = false) {
+        if (rendering || choosingFolder || dialog.open || !indices.length) return;
+        let folder;
+        if (bulk && window.showDirectoryPicker) {
+            choosingFolder = true;
+            try {
+                const root = await window.showDirectoryPicker({mode:"readwrite"});
+                folder = await root.getDirectoryHandle("Shorts-" + Date.now(), {create:true});
+            } catch (error) {
+                if (error.name !== "AbortError") status("render-status", "폴더 선택 실패 · 개별 저장을 이용해 주세요.", true);
+                return;
+            } finally { choosingFolder = false; }
         }
-        const saved = [...outputs.values()];
+        if (rendering || !indices.every(i => resultFor(i))) return;
+        const job = rendering = {controller:new AbortController(), force:false, longOnly:indices.every(i=>i===LONGFORM),
+            id:crypto.getRandomValues(new Uint32Array(4)).join("-"), version:revision, start:performance.now(), startedClips:performance.now(),
+            queue:indices, done:0, completed:new Set(), planned:indices.length, fraction:0, stage:"MP4 인코딩 준비", exporting:true};
+        const locked = document.querySelectorAll("#longform-file,#shorts-title-file,#longform-lyrics,#shorts-title-clear,#lead,#tail,#fade-in,#fade-out,#include-longform,#generate-longform,#force-sync,#edit-all-shorts,#download-shorts,#open-title,.shorts-controls input,.shorts-controls button,.shorts-result button:not([aria-pressed])");
+        const previous = Array.from(locked, el => [el,el.disabled]);
+        locked.forEach(el => el.disabled = true);
+        generate.classList.add("busy"); generate.textContent = "취소";
+        byId("shorts-progress").hidden = false;
+        status("render-status"); updateProgress(job);
+        const timer = setInterval(() => { updateProgress(job); pollProgress(job); },800);
+        const errors = [];
         try {
-            const root = await window.showDirectoryPicker({mode:"readwrite"});
-            const folder = await root.getDirectoryHandle("Shorts-" + Date.now(), {create:true});
-            for (const {blob, link} of saved) {
-                const file = await folder.getFileHandle(link.download, {create:true});
-                await blob.stream().pipeTo(await file.createWritable());
+            for (const i of indices) {
+                job.controller.signal.throwIfAborted();
+                job.stage = "MP4 인코딩 중"; updateProgress(job);
+                try {
+                    const blob = await renderOne(job,i);
+                    job.controller.signal.throwIfAborted();
+                    const name = i === LONGFORM ? "@" + videoFile.name : "shorts-" + String(i+1).padStart(2,"0") + ".mp4";
+                    if (folder) {
+                        const file = await folder.getFileHandle(name,{create:true});
+                        await blob.stream().pipeTo(await file.createWritable());
+                    } else downloadBlob(blob,name);
+                    job.completed.add(i);
+                } catch (error) {
+                    if (job.controller.signal.aborted) break;
+                    errors.push(resultLabel(i) + " · " + error.message);
+                } finally { job.done++; job.fraction = 0; job.request = null; }
             }
-            status("render-status", folder.name + " 폴더에 저장했습니다.");
-        } catch (error) {
-            if (error.name !== "AbortError") status("render-status", "폴더 저장 실패 · 개별 저장을 이용해 주세요.", true);
+        } catch (error) { if (!job.controller.signal.aborted) errors.push(error.message); }
+        finally {
+            clearInterval(timer);
+            const acknowledged = job.stopping ? await job.stopping : true;
+            previous.forEach(([el,value]) => el.disabled = value);
+            rendering = null;
+            generate.classList.remove("busy"); generate.textContent = "숏츠 자동 생성";
+            byId("shorts-progress").hidden = true;
+            if (!acknowledged) errors.push("서버의 중단 여부를 확인하지 못했습니다.");
+            status("render-status", [(job.controller.signal.aborted ? "저장 취소 · " : "") + job.completed.size + "개 MP4 저장 완료", ...errors].join(" / "), !!errors.length);
         }
-    };
+    }
+    saveAll.onclick = () => saveResults([...outputs.keys()].sort((a,b)=>a-b).concat(longformOutput ? [LONGFORM] : []), true);
     function invalidate() {
         release(analysis?.source);
         resetOutputs();
+        resetLongform();
+        longformDraft = null;
         revision++;
         analysis = null;
         status("cache-status", cacheHint);
@@ -473,6 +709,8 @@
     }
     async function playSegment(part) {
         if (!Number.isFinite(part.start) || !(part.end > part.start)) return status("analysis-status", "시작과 끝 시간을 확인해 주세요.", true);
+        if (selectedPreview !== null) selectPreview(null, true);
+        else if (rendering) rendering.previewChanged = true;
         preview = part;
         video.currentTime = part.start;
         video.scrollIntoView({block: "center"});
@@ -488,7 +726,7 @@
             if (preview === part) status("analysis-status", "구간 재생에 실패했습니다.", true);
         }
     }
-    video.addEventListener("pause", () => { preview = null; });
+    video.addEventListener("pause", () => { if (video.paused) preview = null; });
     for (const id of ["lead","tail","fade-in","fade-out"]) {
         byId(id).addEventListener("input", () => {
             if (analysis) status("render-status", "설정은 다음 생성부터 반영됩니다. 기존 싱크를 재사용합니다.");
@@ -550,6 +788,7 @@
         byId("longform-duration").textContent = "--:--";
         byId("longform-format").textContent = "16:9";
         byId("longform-stage").style.setProperty("--video-ratio", "1.7777777778");
+        refreshResultButtons();
     }
     function setVideo(file) {
         if (!/\.mp4$/i.test(file.name) || !file.size) {
@@ -571,12 +810,12 @@
             status("longform-status", "영상 정보를 읽을 수 없습니다.", true);
             return;
         }
-        const total = Math.floor(video.duration);
-        byId("longform-duration").textContent = `${Math.floor(total / 60)}:${String(total % 60).padStart(2,"0")}`;
-        byId("longform-format").textContent = `${video.videoWidth} × ${video.videoHeight}`;
-        byId("longform-stage").style.setProperty("--video-ratio", String(video.videoWidth / video.videoHeight));
-        video.hidden = false;
-        byId("longform-placeholder").hidden = true;
+        if (selectedPreview === null) {
+            showPreviewMetadata(video);
+            video.hidden = false;
+            byId("longform-placeholder").hidden = true;
+        }
+        refreshResultButtons();
         status("longform-status", "영상 등록 완료");
     });
     video.addEventListener("error", () => {
@@ -585,22 +824,10 @@
         status("longform-status", "브라우저에서 영상을 재생할 수 없습니다.", true);
     });
     const titleDialog = byId("title-dialog");
-    const layoutKey = "lyrics-sync-studio:shorts:title-layout:v1";
     const layout = {};
-    function readLayout() {
-        if (!window.LYRICS_STORAGE_ENABLED) return {};
-        const saved = JSON.parse(localStorage.getItem(layoutKey) ?? "{}");
-        if (!saved || typeof saved !== "object" || Array.isArray(saved)) throw Error();
-        return saved;
-    }
     function setupLayout() {
-        let saved = {};
-        try { saved = readLayout(); }
-        catch { status("title-saved", "배치 설정을 읽을 수 없습니다.", true); }
         for (const key of ["size","top","x"]) {
             const slider = byId("title-" + key);
-            if (Number.isFinite(saved[key]) && saved[key] >= +slider.min && saved[key] <= +slider.max)
-                slider.value = saved[key];
             const number = byId(slider.id + "-number");
             function update(save = false) {
                 layout[key] = slider.valueAsNumber;
@@ -608,14 +835,8 @@
                 if (!save) return;
                 // A new common placement overrides only that axis of past bulk edits.
                 for (const draft of edits.values()) if (draft.layout) delete draft.layout[key];
-                if (!window.LYRICS_STORAGE_ENABLED) {
-                    status("title-saved", "현재 페이지에서 다음 생성부터 적용");
-                    return;
-                }
-                try {
-                    localStorage.setItem(layoutKey, JSON.stringify({...readLayout(), [key]:layout[key]}));
-                    status("title-saved", "자동 저장됨 · 다음 생성부터 적용");
-                } catch { status("title-saved", "배치 설정을 저장하지 못했습니다.", true); }
+                for (const entry of outputs.values()) entry.layout[key] = layout[key];
+                status("title-saved", "미리보기에 적용됩니다.");
             }
             number.value = slider.value;
             update();
@@ -745,7 +966,7 @@
         const available = !!videoUrl;
         titleVideo.hidden = byId("title-transport").hidden = !available;
         if (available) {
-            video.pause();
+            pausePreview();
             if (previewSource !== videoUrl || !titleScenes?.length) titleScenes = null;
             previewSource = videoUrl;
             timeline.disabled = titlePlay.disabled = true;
@@ -764,10 +985,10 @@
         pendingCrop = null;
         titleVideo.removeAttribute("src");
         titleVideo.load();
+        if (selectedPreview !== null && selectedPreview !== LONGFORM) selectPreview(selectedPreview, false, true);
     });
     byId("close-title").onclick = () => titleDialog.close();
     function clearTitle() {
-        resetOutputs();
         titleFile = null;
         titleImage.removeAttribute("src");
         if (titleUrl) URL.revokeObjectURL(titleUrl);
@@ -775,6 +996,7 @@
         byId("shorts-title-actions").hidden = true;
         byId("shorts-title-name").textContent = "";
         status("shorts-title-status");
+        if (selectedPreview !== null && selectedPreview !== LONGFORM) selectPreview(selectedPreview, false, true);
     }
     function setTitle(file) {
         if (!/\.(png|jpe?g|webp)$/i.test(file.name) || !file.size) {
@@ -792,6 +1014,7 @@
         if (!titleUrl) return;
         byId("shorts-title-actions").hidden = false;
         status("shorts-title-status");
+        if (selectedPreview !== null && selectedPreview !== LONGFORM) selectPreview(selectedPreview, false, true);
     });
     titleImage.addEventListener("error", () => {
         if (!titleUrl) return;
@@ -858,6 +1081,7 @@
         if (e.persisted) return;
         release(analysis?.source);
         resetOutputs();
+        resetLongform();
         if (videoUrl) URL.revokeObjectURL(videoUrl);
         if (titleUrl) URL.revokeObjectURL(titleUrl);
     });

@@ -115,7 +115,7 @@ function sceneFor(job) {
         try { selectedFile = job.file; sync = parseSync(job.result); prepareEditor(); selectedPages = collectPages(); }
         finally { ({ selectedFile, sync, editChars, layoutAutomatic } = old); }
     }
-    return { fields: Object.fromEntries(styleIds.map(id => [id, byId(id).value])), visible: true, pages: selectedPages.map(p => ({ start: p.start, rows: p.rows.map(r => r.map(g => ({ char: g.char, space: g.space, start: g.start, emphasis: g.emphasis }))) })) };
+    return { fields: Object.fromEntries(styleIds.map(id => [id, byId(id).value])), visible: true, pages: selectedPages.map(p => ({ start: p.start, rows: p.rows.map(r => r.map(g => ({ char: g.char, space: g.space, start: g.start, end: g.end, emphasis: g.emphasis }))) })) };
 }
 async function availableName(directory, name) {
     const stem = name.replace(/\.mp4$/i, "");
@@ -152,6 +152,7 @@ async function saveJobs(list) {
 }
 // Headless output uses exactly the preview's DOM glyph animation code.
 window.prepareExport = async (scene, width, height) => {
+    window.__renderDimensions = [width,height];
     document.body.classList.add("render-only");
     stage.style.width = `${width}px`; stage.style.height = `${height}px`; stage.style.maxHeight = "none";
     stage.style.setProperty("--video-ratio", String(width / height));

@@ -4,9 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Lyrics Sync Studio - 숏츠 자동 생성</title>
-    <link rel="stylesheet" href="/static/style.css?v=19">
-    <script src="/static/project-config.js" defer></script>
-    <script src="/static/shorts.js?v=13" defer></script>
+    <link rel="stylesheet" href="/static/style.css?v=25">
+    <script src="/static/shorts.js?v=23" defer></script>
 </head>
 <body>
     <header class="header">
@@ -19,12 +18,20 @@
     </header>
     <main class="editor shorts-editor">
         <section class="panel preview" aria-labelledby="longform-preview-title">
-            <div class="panel-heading"><h2 id="longform-preview-title">롱폼 영상 미리보기</h2><span id="longform-format" class="muted">16:9</span></div>
+            <div class="panel-heading preview-heading">
+                <h2 id="longform-preview-title">영상 미리보기</h2>
+                <div class="preview-switch" role="group" aria-label="미리보기 대상">
+                    <button type="button" id="preview-original" aria-pressed="true" disabled>원본 영상</button>
+                    <button type="button" id="preview-completed" aria-pressed="false" disabled>자막 미리보기</button>
+                </div>
+                <span id="longform-format" class="muted">16:9</span>
+            </div>
             <div class="preview-area drop-target" id="longform-preview-drop">
                 <div class="video-stage" id="longform-stage" style="--video-ratio:1.7777777778">
                     <div class="placeholder" id="longform-placeholder"><strong>롱폼 영상 미리보기</strong><span>MP4 파일을 끌어다 놓거나 선택해 주세요.</span></div>
                     <video id="longform-video" controls playsinline preload="metadata" hidden></video>
                 </div>
+                <iframe id="live-preview" title="자막 및 크롭 실시간 미리보기" hidden></iframe>
             </div>
             <div class="video-info"><span id="longform-name">선택된 영상 없음</span><span id="longform-duration">--:--</span></div>
         </section>
@@ -63,10 +70,16 @@
                     <label>오디오 페이드 인(초) <input id="fade-in" type="number" min="0" max="5" step="0.1" value="0.5" required></label>
                     <label>오디오 페이드 아웃(초) <input id="fade-out" type="number" min="0" max="5" step="0.1" value="0.5" required></label>
                 </div>
-                <button type="button" id="generate-shorts" class="primary">숏츠 자동 생성</button>
+                <div class="shorts-generation-actions">
+                    <label class="include-longform-option"><input type="checkbox" id="include-longform" checked> 롱폼 자막 영상도 함께 생성</label>
+                    <div class="generation-buttons">
+                        <button type="button" id="generate-longform">롱폼만 생성</button>
+                        <button type="button" id="generate-shorts" class="primary">숏츠 자동 생성</button>
+                    </div>
+                </div>
                 <div class="sync-cache-row">
                     <span id="cache-status" role="status">동일 영상과 가사의 저장된 싱크를 재사용합니다.</span>
-                    <button type="button" id="force-sync" title="저장된 싱크를 무시하고 다시 분석한 뒤 전체 숏츠를 생성합니다.">강제 재분석 후 생성</button>
+                    <button type="button" id="force-sync" title="저장된 싱크를 무시하고 선택한 영상을 다시 생성합니다.">강제 재분석 후 생성</button>
                 </div>
                 <section id="shorts-progress" hidden aria-label="생성 진행 상황">
                     <div><strong id="progress-stage" role="status"></strong><b id="progress-percent"></b></div>
@@ -75,9 +88,10 @@
                 </section>
                 <p class="status" id="render-status" role="status"></p>
                 <p id="analysis-status" class="status" role="status"></p>
-                <button type="button" id="jump-results" hidden>완료 영상 보기 · 자막 수정</button>
+                <button type="button" id="jump-results" hidden>미리보기 목록 · 자막 수정</button>
                 <button type="button" id="edit-all-shorts" hidden>숏츠 일괄 수정</button>
-                <button type="button" id="download-shorts" hidden>생성한 MP4 일괄 저장</button>
+                <button type="button" id="download-shorts" hidden>MP4 일괄 저장</button>
+                <div id="longform-result"></div>
                 <div id="shorts-results"></div>
             </section>
         </div>
@@ -110,13 +124,13 @@
                 </div>
                 <div class="title-field">
                     <label for="title-top-number">상단 여백</label>
-                    <input id="title-top-number" type="number" min="0" max="100" step="0.1" value="5" required> %
-                    <input type="range" id="title-top" aria-label="상단 여백" min="0" max="100" step="0.1" value="5">
+                    <input id="title-top-number" type="number" min="0" max="1920" step="0.1" value="96" required> px
+                    <input type="range" id="title-top" aria-label="상단 여백" min="0" max="1920" step="0.1" value="96">
                 </div>
                 <div class="title-field">
                     <label for="title-x-number">좌우 위치</label>
-                    <input id="title-x-number" type="number" min="-50" max="50" step="0.1" value="0" required> %
-                    <input type="range" id="title-x" aria-label="좌우 위치" min="-50" max="50" step="0.1" value="0">
+                    <input id="title-x-number" type="number" min="-540" max="540" step="0.1" value="0" required> px
+                    <input type="range" id="title-x" aria-label="좌우 위치" min="-540" max="540" step="0.1" value="0">
                 </div>
                 <p class="hint">왼쪽 − · 중앙 0 · 오른쪽 +</p>
                 <p class="status" id="title-saved" role="status"></p>

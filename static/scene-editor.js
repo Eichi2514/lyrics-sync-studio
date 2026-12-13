@@ -13,8 +13,8 @@ window.createSceneEditor = ({panel, video, frames, crop, part, firstFrame, seek,
         </div>
         <div class="clip-tools">
             <label for="scene-x">좌우</label>
-            <input id="scene-x" type="range" min="0" max="100" step=".1">
-            <input id="scene-value" aria-label="크롭 위치 퍼센트" type="number" min="0" max="100" step=".1"> %
+            <input id="scene-x" type="range" min="0" max="0" step="any">
+            <input id="scene-value" aria-label="원본 기준 크롭 왼쪽 위치 (px)" type="number" min="0" max="0" step="any"> px
             <button id="scene-reset">자동 위치</button>
         </div>
         <div class="clip-tools">
@@ -94,9 +94,14 @@ window.createSceneEditor = ({panel, video, frames, crop, part, firstFrame, seek,
         }
     }
 
+    const travel = () => Math.max(0, video.videoWidth-video.videoHeight*9/16);
     function position() {
         const x = crop[active].x;
-        range.value = number.value = (x*100).toFixed(1);
+        const max = travel();
+        range.max = number.max = max;
+        range.disabled = number.disabled = !max;
+        range.value = x*max;
+        number.value = Math.min(max, Math.round(x*max*10)/10);
         const width = Math.min(1, 9/16*(video.videoHeight/video.videoWidth || canvas.height/canvas.width));
         box.style.width = width*100 + "%";
         box.style.left = x*(1-width)*100 + "%";
@@ -158,6 +163,7 @@ window.createSceneEditor = ({panel, video, frames, crop, part, firstFrame, seek,
             ctx.drawImage(video,0,0,canvas.width,canvas.height);
         }
     }
+    video.addEventListener("loadedmetadata", position);
     root.ontoggle = () => {
         if (!root.open) { setLoop(false); return; }
         canvas.height = Math.round(canvas.width*(video.videoHeight/video.videoWidth || 9/16));
@@ -175,15 +181,15 @@ window.createSceneEditor = ({panel, video, frames, crop, part, firstFrame, seek,
         position();
         if (typing) number.value = raw;
     }
-    range.oninput = () => setX(range.valueAsNumber/100);
-    number.oninput = () => setX(number.valueAsNumber/100,true);
+    range.oninput = () => { if (travel()) setX(range.valueAsNumber/travel()); };
+    number.oninput = () => { if (travel()) setX(number.valueAsNumber/travel(),true); };
     number.onchange = position;
     el("reset").onclick = () => setX(crop[active].auto);
     let offset = 0;
     function drag(e) {
         const rect = image.getBoundingClientRect();
         const free = rect.width-box.getBoundingClientRect().width;
-        if (free > 0) setX(Math.round(1000*(e.clientX-rect.left-offset)/free)/1000);
+        if (free > 0 && travel()) setX(Math.round((e.clientX-rect.left-offset)/free*travel()*10)/10/travel());
     }
     image.onpointerdown = e => {
         image.setPointerCapture(e.pointerId);

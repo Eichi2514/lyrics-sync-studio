@@ -1,16 +1,21 @@
 "use strict";
 // Loaded only in the isolated shorts dialog, after the existing editor script.
-window.editShort = ({data, fields, crop, frames, firstFrame, part, videoUrl, titleUrl, layout, draft, batch}, apply) => {
+window.editShort = ({data, fields, crop, frames, firstFrame, part, videoUrl, titleUrl, layout, draft, batch, longform = false, dimensions, ratio = 16/9, previewOnly = false, initialTime = 0, fades}, apply) => {
     document.querySelectorAll(".header,.batch-panel,.editor-tabs,.batch-toolbar,.video-info").forEach(el => el.hidden = true);
     showTab(true);
     placeholder.hidden = true;
     video.hidden = false;
     video.controls = false;
-    video.style.objectFit = "cover";
+    video.style.objectFit = longform ? "contain" : "cover";
+    if (longform) {
+        window.__renderDimensions = dimensions;
+        stage.style.setProperty("--video-ratio", String(ratio));
+    }
+    updatePositionBounds();
     video.src = videoUrl;
-    videoFormat.textContent = "9:16 · 원본 음원";
-    byId("storage-status").textContent = "이 숏츠에만 적용";
-    if (titleUrl) {
+    videoFormat.textContent = longform ? "롱폼 · 원본 화면 및 음원" : "9:16 · 원본 음원";
+    byId("storage-status").textContent = longform ? "이 롱폼에만 적용" : "이 숏츠에만 적용";
+    if (titleUrl && !longform) {
         const image = new Image();
         image.src = titleUrl;
         image.className = "shorts-title-art";
@@ -41,8 +46,13 @@ window.editShort = ({data, fields, crop, frames, firstFrame, part, videoUrl, tit
     settings.prepend(panel);
     const save = document.createElement("button");
     save.className = "primary";
-    save.textContent = "이 숏츠에 반영 후 재생성";
+    save.textContent = longform ? "롱폼에 반영" : "이 숏츠에 반영";
+    if (longform) panel.querySelector("textarea").setAttribute("aria-label", "롱폼 가사");
     settings.append(save);
+    if (!previewOnly && !batch) {
+        document.body.classList.add("individual-clip-editor");
+        if (longform) document.body.classList.add("longform-clip-editor");
+    }
     const css = document.createElement("style");
     css.textContent = `
         .editor { padding:6px; }
@@ -77,8 +87,12 @@ window.editShort = ({data, fields, crop, frames, firstFrame, part, videoUrl, tit
         layoutAutomatic = saved.automatic;
         const delta = saved.origin - item.part.start;
         if (delta) for (const g of editChars) {
-            if (g.start !== null) g.start = Math.max(0, Math.min(item.data.duration-.001, g.start + delta));
+            if (Number.isFinite(g.start)) {
+                g.start = Math.max(0, Math.min(item.data.duration-.001, g.start + delta));
+                if (Number.isFinite(g.end)) g.end = Math.max(g.start, Math.min(item.data.duration, g.end + delta));
+            }
         }
+        if (longform && layoutAutomatic) autoLayout();
     }
     if (!batch) loadLyrics({data, draft, part});
 
@@ -93,14 +107,15 @@ window.editShort = ({data, fields, crop, frames, firstFrame, part, videoUrl, tit
         choose();
     }
 
-    const scenes = batch ? null : createSceneEditor({panel, video, frames, crop, part, firstFrame, seek, play:playFrom});
+    const scenes = previewOnly || batch || longform ? null : createSceneEditor({panel, video, frames, crop, part, firstFrame, seek, play:playFrom});
     function draw(t) {
         exportClock = Math.max(0, Math.min(duration, t));
         slider.value = exportClock;
         byId("clip-time").textContent = exportClock.toFixed(3) + " / " + duration.toFixed(2);
         const stamp = Math.round((part.start + exportClock)*1e6);
         if (scenes) scenes.draw(stamp);
-        else video.style.objectPosition = (crop.findLast(s => s.start <= stamp).x * 100) + "% center";
+        else if (!longform) video.style.objectPosition = ((crop.findLast(s => s.start <= stamp)?.x ?? crop[0]?.x ?? .5) * 100) + "% center";
+        if (fades && !longform) video.volume = Math.max(0, Math.min(1, +fades.in ? exportClock/+fades.in : 1, +fades.out ? (duration-exportClock)/+fades.out : 1));
         renderSync();
     }
     function seek(t, frameExact = false) {
@@ -123,6 +138,11 @@ window.editShort = ({data, fields, crop, frames, firstFrame, part, videoUrl, tit
         scenes?.clearLoop();
         seek(g.start);
     }
+    window.seekEditedChar = index => {
+        if (editChars[index]?.start == null) return;
+        cue.value = String(index);
+        choose();
+    };
     slider.oninput = () => { scenes?.clearLoop(); seek(slider.valueAsNumber); };
     const play = byId("play-clip");
     async function playFrom(stamp) {
@@ -170,6 +190,24 @@ window.editShort = ({data, fields, crop, frames, firstFrame, part, videoUrl, tit
     });
     video.addEventListener("seeked", () => { if (video.paused) draw(exportClock); });
     video.addEventListener("loadedmetadata", () => seek(exportClock, true), {once:true});
+    if (previewOnly) {
+        document.body.classList.add("live-only");
+        settings.hidden = true;
+        document.querySelector(".preview .panel-heading").hidden = true;
+        css.textContent += `
+            body.live-only { overflow:hidden; background:#111; }
+            body.live-only .editor { display:block; padding:0; width:100%; height:100vh; max-width:none; }
+            body.live-only .preview { height:100%; padding:0; background:transparent; border:0; border-radius:0; }
+            body.live-only .preview-area { flex:1; height:auto; min-height:0; padding:0; }
+            body.live-only .clip-tools { flex:none; padding:0 4px 4px; }
+        `;
+        window.pauseClipPreview = () => video.pause();
+        window.clipPreviewTime = () => exportClock;
+        syncVisible.checked = true;
+        updateBaseStyle(); rebuildPages();
+        seek(Math.min(duration,initialTime));
+        return;
+    }
     if (batch) {
         panel.hidden = true;
         const stylePane = byId("style-pane");
@@ -246,6 +284,7 @@ window.editShort = ({data, fields, crop, frames, firstFrame, part, videoUrl, tit
             active = item;
             part = item.part;
             crop = item.crop;
+            fades = item.fades;
             duration = item.data.duration;
             slider.max = duration;
             loadItem(item);
@@ -269,7 +308,7 @@ window.editShort = ({data, fields, crop, frames, firstFrame, part, videoUrl, tit
                 list.append(undo);
             }
             save.disabled = !changes.size;
-            save.textContent = "숏츠 " + batch.length + "개 일괄 적용 후 재생성";
+            save.textContent = "숏츠 " + batch.length + "개 일괄 적용";
         }
         for (const [id, field] of fieldsById) {
             field.addEventListener("input", () => {
@@ -333,7 +372,10 @@ window.editShort = ({data, fields, crop, frames, firstFrame, part, videoUrl, tit
             return false;
         }
         error.textContent = "";
-        editChars[i].start = t;
+        const glyph=editChars[i];
+        const length=Number.isFinite(glyph.end) ? Math.max(0,glyph.end-glyph.start) : 0;
+        glyph.start = t;
+        glyph.end = Math.max(t,Math.min(t+length,next?.start ?? duration,duration));
         if (layoutAutomatic) autoLayout();
         updateSelection();
         rebuildPages();
@@ -364,7 +406,7 @@ window.editShort = ({data, fields, crop, frames, firstFrame, part, videoUrl, tit
         chars.forEach((c,i) => {
             const source = i < head ? old[i] : i >= chars.length-tail ? old[i+old.length-chars.length] : null;
             c.start = source?.start ?? (old.length === chars.length ? old[i].start : a+(b-a)*(i-head)/count);
-            c.end = c.start;
+            c.end = source ? Math.max(c.start,Math.min(duration,source.end ?? c.start)) : c.start;
         });
         sync = parseSync({lyrics_text:text.value, duration, chars});
         prepareEditor();
@@ -377,7 +419,7 @@ window.editShort = ({data, fields, crop, frames, firstFrame, part, videoUrl, tit
     save.onclick = () => {
         const g = editChars[Number(cue.value)];
         if ((g && time.valueAsNumber !== Number(g.start.toFixed(3)) && !setTime()) || !applyText()) return;
-        apply({crop:scenes.edited(), fields:Object.fromEntries(styleIds.map(id => [id,byId(id).value])),
+        apply({...(scenes ? {crop:scenes.edited()} : {}), fields:Object.fromEntries(styleIds.map(id => [id,byId(id).value])),
             origin:part.start, text:appliedText, chars:editChars, automatic:layoutAutomatic, pages:collectPages()});
     };
     refresh();

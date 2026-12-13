@@ -145,7 +145,7 @@ class PlanTests(unittest.TestCase):
 
         Inputs().feed(main.shorts().path.read_text(encoding='utf-8'))
         self.assertEqual(DEFAULT_SECONDS, .5)
-        self.assertEqual(DEFAULT_TITLE, dict(size=70, top=5, x=0))
+        self.assertEqual(DEFAULT_TITLE, dict(size=70, top=96, x=0))
         for key in ('lead', 'tail', 'fade-in', 'fade-out'):
             self.assertEqual(values[key], DEFAULT_SECONDS)
         for key, value in DEFAULT_TITLE.items():
@@ -175,6 +175,14 @@ class PlanTests(unittest.TestCase):
         for invalid in (draft(.5, .4), draft(0, 2)):
             with self.assertRaises(ValueError):
                 edited_pages(invalid, 1.8, 2)
+
+    def test_edited_subtitle_end_rebase(self):
+        # Keep the actual vocal end aligned with the adjusted clip start.
+        draft = dict(origin=2, pages=[dict(start=.5, rows=[[dict(char='A', start=.5, end=.8),
+                                                           dict(char='B', start=1.5, end=1.9)]])])
+        glyphs = edited_pages(draft, 1.8, 2)[0]['rows'][0]
+        self.assertEqual((glyphs[0]['start'], glyphs[0]['end']), (.7, 1.0))
+        self.assertEqual((glyphs[1]['start'], glyphs[1]['end']), (1.7, 2.0))
 
     @patch('main.inspect_video', return_value=(100, 100, 30, 10))
     def test_analysis_progress(self, inspect):

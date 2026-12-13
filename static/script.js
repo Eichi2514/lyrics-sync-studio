@@ -261,72 +261,45 @@ let layoutAutomatic = true;
 const AUTO_COLOR = "#e6b422";
 const AUTO_SCALE = 1.10;
 const measureContext = document.createElement("canvas").getContext("2d");
-const defaults = { "base-font":"Jalnan", "base-size":"5.2", "base-color":"#ffffff", "outline-color":"#000000", "outline-width":"5", "base-bottom":"15", "effect-kind":"pop", "effect-duration":"120", "effect-strength":"100", "char-color":AUTO_COLOR, "char-size":"110" };
-if (window.__shortsEditor || window.__exportRender) {
+const defaults = { "base-font":"Jalnan", "base-size":"56.16", "base-color":"#ffffff", "outline-color":"#000000", "outline-width":"5", "base-bottom":"288", "display-mode":"sequential", "subtitle-lead":"0.5", "subtitle-hold":"1", "pending-color":"#999999", "effect-kind":"pop", "effect-duration":"120", "effect-strength":"100", "char-color":AUTO_COLOR, "char-size":"110" };
+if (window.__longform) {
+    defaults["base-size"] = "57.6";
+    defaults["display-mode"] = "highlight";
+    defaults["effect-kind"] = "fade";
+    byId("base-size").min = "19.2";
+    byId("base-size").max = "288";
+    defaults["base-bottom"] = "10.8";
+    defaults["base-left"] = "19.2";
+    const offset = document.createElement("label");
+    offset.innerHTML = '왼쪽 여백 (px) <input id="base-left" type="number" min="0" max="768" step="0.1" value="19.2">';
+    byId("base-bottom").closest("label").after(offset);
+} else if (window.__shortsEditor || window.__exportRender) {
     defaults["base-x"] = "0";
     const offset = document.createElement("label");
-    offset.innerHTML = '자막 좌우 위치 (%) <input id="base-x" type="number" min="-50" max="50" step="0.1" value="0">';
+    offset.innerHTML = '자막 좌우 위치 (px) <input id="base-x" type="number" min="-540" max="540" step="0.1" value="0">';
     byId("base-bottom").closest("label").after(offset);
 }
 const styleIds = Object.keys(defaults);
-const SETTINGS_KEY = "lyrics-sync-studio:settings:v2";
-const persistSettings = window.LYRICS_STORAGE_ENABLED === true && !window.__exportRender;
+// Only in-memory edit history, never browser-persistent settings.
 const pageEdits = new Map();
-if (!persistSettings) byId("storage-status").textContent = "현재 페이지에만 적용";
-function loadStored(key) {
-    if (!persistSettings) return pageEdits.get(key);
-    try { return JSON.parse(localStorage.getItem(key)); } catch { return null; }
-}
+function loadStored(key) { return pageEdits.get(key); }
 function store(key, value) {
-    if (window.__shortsEditor || window.__exportRender) return;
-    if (!persistSettings) {
-        pageEdits.set(key, structuredClone(value));
-        return;
-    }
-    try { localStorage.setItem(key, JSON.stringify(value)); byId("storage-status").textContent="설정 자동 저장됨"; }
-    catch { byId("storage-status").textContent="설정 저장 실패 (브라우저 저장 공간/권한 확인)"; }
-}
-function readSettings() {
-    if (!persistSettings) return null;
-    const raw = localStorage.getItem(SETTINGS_KEY);
-    if (raw === null) return null;
-    const saved = JSON.parse(raw);
-    const record = value => value && typeof value === "object" && !Array.isArray(value);
-    if (!record(saved) || ("fields" in saved && !record(saved.fields))) {
-        throw new Error("Invalid settings");
-    }
-    return saved;
-}
-function settingsReadError() {
-    byId("storage-status").textContent = "저장된 설정을 읽을 수 없어 기존 값을 보존했습니다.";
-}
-function saveSettings(changes) {
-    if (!persistSettings) return;
-    if (window.__shortsEditor || window.__exportRender) return;
-    // Merge just the edited values with the latest v2 record, including unknown fields.
-    try {
-        const saved = readSettings() ?? {
-            fields: {...defaults}, visible:true, volume:1, muted:false
-        };
-        store(SETTINGS_KEY, {
-            ...saved, ...changes, fields:{...saved.fields, ...changes.fields}
-        });
-    } catch { settingsReadError(); }
+    if (!window.__shortsEditor && !window.__exportRender) pageEdits.set(key, structuredClone(value));
 }
 function restoreSettings() {
-    if (window.__exportRender) return;
-    let saved;
-    try { saved = readSettings(); }
-    catch { settingsReadError(); return; }
-    for (const id of styleIds) {
-        const el = byId(id);
-        const val = saved?.fields?.[id] ?? defaults[id];
-        el.value = val;
-        if (!el.value && el.type !== "text") el.value = defaults[id];
-    }
-    if (typeof saved?.visible === "boolean") syncVisible.checked = saved.visible;
-    if (typeof saved?.volume === "number" && saved.volume >= 0 && saved.volume <= 1) video.volume = saved.volume;
-    if (typeof saved?.muted === "boolean") video.muted = saved.muted;
+    for (const id of styleIds) byId(id).value = defaults[id];
+}
+function outputDimensions() {
+    if (window.__renderDimensions) return window.__renderDimensions;
+    if (window.__shortsEditor && !window.__longform) return [1080,1920];
+    if (video.videoWidth && video.videoHeight) return [video.videoWidth,video.videoHeight];
+    return window.__longform ? [1920,1080] : [1080,1920];
+}
+function updatePositionBounds() {
+    const [w,h] = outputDimensions();
+    byId("base-bottom").max = h*.9;
+    if (byId("base-left")) byId("base-left").max = w*.4;
+    if (byId("base-x")) { byId("base-x").min = -w*.5; byId("base-x").max = w*.5; }
 }
 function projectIdentity() {
     if (!selectedFile || !sync) return null;
@@ -417,7 +390,7 @@ function initEditor() {
 // Only the first letter of each ORIGINAL input line is emphasized.
 // Automatically inserted display rows/pages never create extra acrostic initials.
 function autoEmphasisScale() {
-    return window.__shortsEditor ? num("char-size",50,250,110)/100 : AUTO_SCALE;
+    return (window.__shortsEditor || window.__longform) ? num("char-size",50,250,110)/100 : AUTO_SCALE;
 }
 function applyAutomaticStyle() {
     const emphasizedLines = new Set();
@@ -435,22 +408,68 @@ function applyAutomaticStyle() {
 
 // Measure the chosen font at a normalized video width, so resizing the browser
 // does not change where a subtitle breaks. Use a safety margin for text stroke.
-function autoLayout() {
-    const fontSize = 1000 * num("base-size",1,15,5.2) / 100;
-    const maxWidth = 850;
-    const maxRows = 2;
-    const maxPageSeconds = 5;
-    const pauseSeconds = .8;
+function subtitleLayoutMetrics() {
+    const [w] = outputDimensions();
+    const fontSize = 1000 * subtitleSizePx() / w;
+    const maxWidth = window.__longform ? 1000 - 1000*num("base-left",0,w*.4,19.2)/w - 1000*19.2/w - 35 : 850;
     const font = fontFamily();
     function width(g) {
         measureContext.font = `700 ${fontSize * (g.emphasis?.scale || 1)}px ${font}`;
         return measureContext.measureText(g.char).width;
     }
+    return {width, maxWidth};
+}
+
+// Longform pages correspond only to original lyric lines. Display wrapping
+// never introduces a new timed page. Prefer balanced whole-word rows.
+function layoutLongform(groups, width, maxWidth) {
+    for (const group of groups.values()) {
+        let start = 0, end = group.length;
+        while (start < end && group[start].space) start++;
+        while (end > start && group[end-1].space) end--;
+        const chars = group.slice(start, end);
+        if (!chars.length) continue;
+        chars[0].breakBefore = "page";
+        const prefix = [0];
+        for (const g of chars) prefix.push(prefix.at(-1) + width(g));
+        if (prefix.at(-1) <= maxWidth) continue;
+        let wordFit = null, anyFit = null, wordBest = null, anyBest = null;
+        const better = (a,b) => !b || a.difference < b.difference;
+        for (let i=1; i<chars.length; i++) {
+            if (chars[i].space) continue;
+            let leftEnd = i;
+            while (leftEnd > 0 && chars[leftEnd-1].space) leftEnd--;
+            const left = prefix[leftEnd], right = prefix.at(-1)-prefix[i];
+            if (!left || !right) continue;
+            const candidate = {i, difference:Math.abs(left-right), widest:Math.max(left,right)};
+            if (better(candidate,anyBest)) anyBest = candidate;
+            if (chars[i-1].space && better(candidate,wordBest)) wordBest = candidate;
+            if (candidate.widest <= maxWidth) {
+                if (better(candidate,anyFit)) anyFit = candidate;
+                if (chars[i-1].space && better(candidate,wordFit)) wordFit = candidate;
+            }
+        }
+        // If even two full-size rows cannot fit, choose a balanced break and
+        // let collectPages fit this page without changing the configured size.
+        const split = wordFit || anyFit || (wordBest && anyBest && wordBest.widest <= anyBest.widest*1.05 ? wordBest : anyBest);
+        if (split) chars[split.i].breakBefore = "line";
+    }
+}
+
+function autoLayout() {
+    const {width, maxWidth} = subtitleLayoutMetrics();
+    const maxRows = 2;
+    const maxPageSeconds = 5;
+    const pauseSeconds = .8;
     for (const g of editChars) g.breakBefore = "";
     const groups = new Map();
     for (const g of editChars) {
         if (!groups.has(g.lineIndex)) groups.set(g.lineIndex, []);
         groups.get(g.lineIndex).push(g);
+    }
+    if (window.__longform) {
+        layoutLongform(groups, width, maxWidth);
+        return;
     }
     for (const chars of groups.values()) {
         // Keep words intact, preserving whitespace and all original characters.
@@ -557,6 +576,7 @@ function buildPicker() {
         }
         const btn = document.createElement("button"); btn.type="button"; btn.className="char-chip"; btn.textContent=g.char; btn.dataset.index=i;
         function seekToChar() {
+            if (typeof window.seekEditedChar === "function") { window.seekEditedChar(i); return; }
             if (g.start !== null && Number.isFinite(video.duration)) {
                 video.pause(); video.currentTime = Math.min(video.duration, g.start + .02); renderSync();
             }
@@ -615,7 +635,8 @@ function updateSelection() {
         btn.classList.toggle("emphasized",Boolean(g.emphasis));
         btn.style.color=g.emphasis?.color || "";
     }
-    byId("selection-status").textContent = "클릭: 기본 → 줄바꿈 → 자막 전환 → 기본 · 우클릭: 강조";
+    byId("selection-status").textContent = "클릭: 기본 → 줄바꿈 → 자막 전환 → 기본 · 우클릭: 강조"
+        + (document.body.classList.contains("individual-clip-editor") ? " · 화면 폭에 따른 칩 줄바꿈은 자막에 미반영" : "");
 }
 function collectPages() {
     const result=[];
@@ -627,9 +648,14 @@ function collectPages() {
         row.push(g);
         if (!g.space && g.start !== null) page.start=Math.min(page.start,g.start);
     }
+    const metrics = window.__longform ? subtitleLayoutMetrics() : null;
     for (const p of result) {
         for (const r of p.rows) while (r.length && r.at(-1).space) r.pop();
         p.rows=p.rows.filter(r=>r.length);
+        if (metrics && p.rows.length) {
+            const widest = Math.max(...p.rows.map(row => row.reduce((sum,g) => sum+metrics.width(g),0)));
+            if (widest > metrics.maxWidth) p.fitScale = metrics.maxWidth/widest;
+        }
     }
     return result.filter(p=>Number.isFinite(p.start) && p.rows.length);
 }
@@ -638,9 +664,12 @@ function rebuildPages() {
     currentLine=null; renderSync();
 }
 function num(id,min,max,fallback) { const el=byId(id), v=el.valueAsNumber; return Number.isFinite(v) ? Math.max(min,Math.min(max,v)) : fallback; }
-function finishCharEdit() {
-    // Preserve the existing automatic boundaries when a character is edited.
-    layoutAutomatic=false;
+function finishCharEdit(emphasisOnly = false) {
+    // Longform uses original input lines for automatic layout, but manual
+    // boundaries must survive emphasis edits, preview and export.
+    if (window.__longform && emphasisOnly) {
+        if (layoutAutomatic) autoLayout();
+    } else layoutAutomatic=false;
     updateSelection(); rebuildPages(); saveProjectEdits();
 }
 function cycleChar(index) {
@@ -656,7 +685,7 @@ function toggleEmphasis(index) {
         color:byId("char-color").value, scale:num("char-size",50,250,110)/100
     };
     // Keep existing subtitle boundaries while toggling emphasis.
-    finishCharEdit();
+    finishCharEdit(true);
 }
 function updateAutoColor() {
     const seen=new Set();
@@ -671,18 +700,29 @@ byId("reset-style").addEventListener("click", () => {
     syncVisible.checked=true;
     applyAutomaticStyle();
     updateSelection(); updateBaseStyle(); rebuildPages();
-    saveSettings({fields:defaults, visible:true}); saveProjectEdits();
+    saveProjectEdits();
 });
+function subtitleSizePx() {
+    const input = byId("base-size");
+    return num("base-size", Number(input.min), Number(input.max), Number(defaults["base-size"]));
+}
 function updateBaseStyle() {
-    overlay.style.setProperty("--subtitle-size", `${stage.clientWidth * num("base-size",1,15,5.2)/100}px`);
+    const [w,h] = outputDimensions();
+    updatePositionBounds();
+    const sx = stage.clientWidth / w, sy = stage.clientHeight / h;
+    overlay.style.setProperty("--subtitle-size", `${subtitleSizePx() * sx}px`);
     overlay.style.fontFamily=fontFamily();
     overlay.style.color=byId("base-color").value;
-    if (byId("base-x")) {
-        const x = num("base-x",-50,50,0);
-        overlay.style.left = (5+x) + "%";
-        overlay.style.right = (5-x) + "%";
+    if (window.__longform) {
+        overlay.style.left = `${num("base-left",0,w*.4,19.2)*sx}px`;
+        overlay.style.right = `${19.2*sx}px`;
+        overlay.style.textAlign = "left";
+    } else if (byId("base-x")) {
+        const x = num("base-x",-w*.5,w*.5,0);
+        overlay.style.left = (stage.clientWidth*.05+x*sx) + "px";
+        overlay.style.right = (stage.clientWidth*.05-x*sx) + "px";
     }
-    overlay.style.bottom=`${num("base-bottom",0,90,15)}%`;
+    overlay.style.bottom=`${num("base-bottom",0,h*.9,window.__longform ? 10.8 : 288)*sy}px`;
     overlay.style.webkitTextStroke=`${stage.clientWidth/1080*num("outline-width",0,15,5)}px ${byId("outline-color").value}`;
     overlay.style.textShadow="none";
     renderSync();
@@ -690,43 +730,76 @@ function updateBaseStyle() {
 for (const id of styleIds) byId(id).addEventListener("input", () => {
     if(id==="char-color" || (id==="char-size" && window.__shortsEditor)) updateAutoColor();
     updateBaseStyle();
-    if (sync && (id === "base-font" || id === "base-size" || id === "char-color" || (id === "char-size" && window.__shortsEditor))) {
+    if (sync && (id === "base-font" || id === "base-size" || id === "base-left" || id === "char-color" || (id === "char-size" && window.__shortsEditor))) {
         if(layoutAutomatic) autoLayout();
         updateSelection(); rebuildPages();
     }
-    const field = byId(id);
-    if (field.value && field.validity.valid) saveSettings({fields:{[id]:field.value}});
 });
 function setSubtitleLine(page) {
     currentLine=page; overlay.replaceChildren(); glyphs=[];
     if (!page) return;
     for (const row of page.rows) {
         const rowEl=document.createElement("div"); rowEl.className="subtitle-row"; overlay.append(rowEl);
+        if (window.__longform) {
+            rowEl.style.whiteSpace = "nowrap";
+            if (page.fitScale) rowEl.style.fontSize = `${page.fitScale}em`;
+        }
         let word=null;
         for (const g of row) {
             if (g.space) { word=null; rowEl.append(document.createTextNode(g.char)); continue; }
             if (!word) { word=document.createElement("span"); word.className="subtitle-word"; rowEl.append(word); }
             const span=document.createElement("span"); span.className="subtitle-char"; span.textContent=g.char;
             if(g.emphasis) { span.style.color=g.emphasis.color; span.style.fontSize=`${g.emphasis.scale}em`; }
-            word.append(span); glyphs.push({span,start:g.start});
+            word.append(span); glyphs.push({span,start:g.start,emphasis:g.emphasis});
         }
     }
+}
+// Pages are replaced on each edit. Cache the last vocal time per immutable page.
+const subtitleEnds = new WeakMap();
+function subtitleEnd(page) {
+    if (subtitleEnds.has(page)) return subtitleEnds.get(page);
+    let last=page.start;
+    for (const row of page.rows) for (const g of row) {
+        if (!g.space && Number.isFinite(g.start)) last=Math.max(last,g.start,Number.isFinite(g.end)?g.end:g.start);
+    }
+    subtitleEnds.set(page,last);
+    return last;
+}
+function mixSubtitleColor(from,to,p) {
+    const a=parseInt(from.slice(1),16), b=parseInt(to.slice(1),16);
+    return `rgb(${[16,8,0].map(shift=>Math.round(((a>>shift)&255)*(1-p)+((b>>shift)&255)*p)).join(",")})`;
 }
 let exportClock = null;
 function renderSync() {
     const t=exportClock === null ? (video.currentTime || 0) : exportClock;
     syncClock.textContent=`${t.toFixed(3)}초`;
     if (!sync || !syncVisible.checked || (exportClock === null && (video.hidden || !Number.isFinite(video.duration) || Math.abs(video.duration-sync.duration)>.15))) { overlay.hidden=true; return; }
+    const mode = byId("display-mode").value || defaults["display-mode"];
+    const lead = mode === "sequential" ? 0 : num("subtitle-lead",0,5,.5);
+    const hold = num("subtitle-hold",0,10,1);
     let page=null;
-    for (const candidate of pages) { if(candidate.start>t) break; page=candidate; }
+    for (const candidate of pages) {
+        // In tightly spaced lyrics, do not preempt the previous line's singing.
+        const earliest = candidate.start-lead;
+        if (earliest>t) break;
+        const appear = page ? Math.max(earliest, Math.min(candidate.start, subtitleEnd(page))) : earliest;
+        if (appear>t) break;
+        page=candidate;
+    }
+    if (page && t > subtitleEnd(page)+hold) page=null;
     if(page!==currentLine) setSubtitleLine(page);
     overlay.hidden=!page;
+    const pending = byId("pending-color").value;
+    const base = byId("base-color").value;
     const effect=byId("effect-kind").value, duration=num("effect-duration",0,2000,120)/1000, strength=num("effect-strength",0,200,100)/100;
     for (const g of glyphs) {
         const visible=g.start!==null && t>=g.start;
         const p=visible ? (duration && effect!=="none" ? Math.min(1,(t-g.start)/duration):1):0;
         let opacity=visible?1:0, transform="none", filter="none", clip="none";
-        if(visible && p<1) {
+        const finalColor=g.emphasis?.color || base;
+        let color=finalColor;
+        if (mode === "highlight" && !visible) color=pending;
+        if(mode !== "full" && visible && p<1) {
             const q=1-p;
             switch(effect) {
                 case "fade": opacity=p; break;
@@ -740,18 +813,20 @@ function renderSync() {
                 case "reveal": clip=`inset(-50% ${q*100}% -50% -50%)`; break;
             }
         }
+        if (mode !== "sequential") {
+            // Pre-displayed lyrics must remain readable, including during effects.
+            opacity=1; clip="none";
+            if (mode === "highlight" && visible && p<1 && (effect==="fade" || effect==="reveal")) color=mixSubtitleColor(pending,finalColor,p);
+        }
+        g.span.style.color=color;
         g.span.style.opacity=String(opacity); g.span.style.transform=transform; g.span.style.filter=filter; g.span.style.clipPath=clip;
     }
 }
 for (const event of ["timeupdate","seeking","seeked","pause","ended"]) video.addEventListener(event,renderSync);
-syncVisible.addEventListener("change",()=>{renderSync();saveSettings({visible:syncVisible.checked});});
-// Restoring volume/mute queues asynchronous events. Ignore those and stale tab values.
-let lastVolume = video.volume, lastMuted = video.muted;
-video.addEventListener("volumechange", () => {
-    const changes = {};
-    if (video.volume !== lastVolume) changes.volume = lastVolume = video.volume;
-    if (video.muted !== lastMuted) changes.muted = lastMuted = video.muted;
-    if (Object.keys(changes).length) saveSettings(changes);
+syncVisible.addEventListener("change",renderSync);
+video.addEventListener("loadedmetadata", () => {
+    updateBaseStyle();
+    if (sync && layoutAutomatic) { autoLayout(); rebuildPages(); }
 });
 updateSelection();
 let animationFrame = 0;

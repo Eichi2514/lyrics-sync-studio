@@ -122,12 +122,13 @@ def run_analysis(request, video, lyrics, padding=None, force=False):
                 shorts_jobs.check(request)
                 cached = hit or sync_cache.write(key, result)
                 shorts_jobs.check(request)
-                result = dict(result, lyrics_text=lyrics, segments=parts,
+                result = dict(result, lyrics_text=lyrics, alignment_text=text, source_duration=duration, segments=parts,
                               cache_hit=hit, cache_saved=cached)
                 if request.headers.get("x-keep-source") == "1":
-                    result["framing"] = shorts_scenes.analyze(
-                        path, hasher.hexdigest(), duration, lambda: shorts_jobs.check(request),
-                        report if job_id else None)
+                    if request.headers.get("x-skip-framing") != "1":
+                        result["framing"] = shorts_scenes.analyze(
+                            path, hasher.hexdigest(), duration, lambda: shorts_jobs.check(request),
+                            report if job_id else None)
                     result["source"] = shorts_export.retain(path, result, duration)
                 return result
             inspect_video(path)
@@ -199,6 +200,65 @@ def title_crop(request: Request, video: UploadFile = File(...)):
         raise HTTPException(422, "영상의 장면 정보를 읽을 수 없습니다.") from exc
 
 
+@app.post("/api/longform/render", dependencies=[Depends(shorts_jobs.watch, scope="function")])
+def render_longform(request: Request, token: str = Form(...),
+                    fields: Annotated[str, Form(max_length=10000)] = "{}",
+                    edit: Annotated[str, Form(max_length=2000000)] = ""):
+    origin = request.headers.get("origin")
+    if origin and origin != str(request.base_url).rstrip("/"):
+        raise HTTPException(403, "로컬 편집기에서만 출력할 수 있습니다.")
+    if not export_lock.acquire(blocking=False):
+        raise HTTPException(409, "다른 영상이 출력 중입니다.")
+    folder = None
+    try:
+        shorts_jobs.check(request)
+        temp, result, duration = shorts_export.source(token)
+        source = Path(temp.name) / "input.mp4"
+        sync = shorts_export.full_sync(result, duration)
+        styles = json.loads(fields)
+        if not isinstance(styles, dict):
+            raise ValueError("자막 설정을 확인해 주세요.")
+        # Only the longform has independent lower-left placement.
+        styles = {"base-size": "57.6", "base-bottom": "10.8", "base-left": "19.2", **styles}
+        styles.pop("base-x", None)
+        pages = None
+        if edit:
+            from scripts.video_export import validate_scene
+            raw = json.loads(edit)
+            if not isinstance(raw, dict) or raw.get("origin") != 0:
+                raise ValueError("롱폼 자막 편집 데이터가 올바르지 않습니다.")
+            pages = raw.get("pages")
+            validate_scene({"fields": styles, "pages": pages}, duration)
+        folder = Path(mkdtemp(prefix="longform-render-"))
+        output = folder / "longform.mp4"
+        def report(stage, fraction):
+            shorts_jobs.check(request)
+            _progress[token] = dict(index=-1, stage=stage, fraction=fraction)
+        report("롱폼 자막 준비", .04)
+        export_video(source, output, {"fields": styles}, None, folder,
+                     longform=dict(sync=sync, pages=pages, report=report,
+                                   check_cancel=lambda: shorts_jobs.check(request)))
+        shorts_jobs.check(request)
+        response = FileResponse(output, media_type="video/mp4", filename=output.name,
+                                background=BackgroundTask(shutil.rmtree, folder, ignore_errors=True))
+        folder = None
+        return response
+    except HTTPException:
+        raise
+    except shorts_export.SourceExpired as exc:
+        raise HTTPException(410, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except Exception as exc:
+        logging.exception("Longform export failed")
+        raise HTTPException(500, "롱폼 출력 실패. 서버의 FFmpeg와 브라우저 오류를 확인해 주세요.") from exc
+    finally:
+        _progress.pop(token, None)
+        if folder:
+            shutil.rmtree(folder, ignore_errors=True)
+        export_lock.release()
+
+
 @app.post("/api/shorts/render", dependencies=[Depends(shorts_jobs.watch, scope="function")])
 def render_short(request: Request, token: str = Form(...), index: int = Form(...),
                  start: float = Form(...), end: float = Form(...),
@@ -208,8 +268,8 @@ def render_short(request: Request, token: str = Form(...), index: int = Form(...
                  fade_out: Annotated[float, Form(ge=0, le=5)] = DEFAULT_SECONDS,
                  edit: Annotated[str, Form(max_length=950000)] = "",
                  title_size: Annotated[float, Form(ge=1, le=200)] = DEFAULT_TITLE["size"],
-                 title_top: Annotated[float, Form(ge=0, le=100)] = DEFAULT_TITLE["top"],
-                 title_x: Annotated[float, Form(ge=-50, le=50)] = DEFAULT_TITLE["x"],
+                 title_top: Annotated[float, Form(ge=0, le=1920)] = DEFAULT_TITLE["top"],
+                 title_x: Annotated[float, Form(ge=-540, le=540)] = DEFAULT_TITLE["x"],
                  scenes: Annotated[str, Form(max_length=250000)] = ""):
     origin = request.headers.get("origin")
     if origin and origin != str(request.base_url).rstrip("/"):

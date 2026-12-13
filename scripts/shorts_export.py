@@ -44,6 +44,13 @@ def retain(path, result, duration):
     return token
 
 
+def full_sync(result, duration):
+    """Reuse absolute alignment times; strip only non-sung section markers."""
+    from scripts.shorts_plan import prepare
+    text, _ = prepare(result['lyrics_text'])
+    return dict(lyrics_text=text, duration=duration, chars=result['chars'])
+
+
 def relative_sync(result, index, start, end, duration):
     parts = result['segments']
     if not 0 <= index < len(parts) or parts[index]['start'] is None:
@@ -111,6 +118,8 @@ def edited_pages(raw, start, duration):
                 if not math.isfinite(t) or t < previous or t >= duration:
                     raise ValueError('수정한 글자 시간이 구간을 벗어나거나 순서가 바뀌었습니다.')
                 glyph['start'] = previous = t
+                if isinstance(glyph.get('end'), (int, float)) and math.isfinite(glyph['end']):
+                    glyph['end'] = max(t, min(duration, round(glyph['end'] + delta, 6)))
         page['start'] = round(page['start'] + delta, 6)
     validate_scene({'fields': {}, 'pages': pages}, duration)
     return pages

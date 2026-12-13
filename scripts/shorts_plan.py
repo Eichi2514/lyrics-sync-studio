@@ -3,7 +3,7 @@ import re
 from collections import defaultdict
 
 DEFAULT_SECONDS = .5
-DEFAULT_TITLE = {"size": 70, "top": 5, "x": 0}
+DEFAULT_TITLE = {"size": 70, "top": 96, "x": 0}
 
 
 def prepare(lyrics):
